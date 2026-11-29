@@ -457,6 +457,18 @@ namespace NetworkConditionSimulator
             {
                 // GetProcessesByName doesn't work with spaces, so use GetProcesses() + filter
                 var allProcesses = Process.GetProcesses();
+
+                // DEBUG: Log all processes with "rob" or "run" in name
+                var debugProcesses = allProcesses.Where(p =>
+                    (p.ProcessName != null && (p.ProcessName.Contains("rob", StringComparison.OrdinalIgnoreCase) || p.ProcessName.Contains("run", StringComparison.OrdinalIgnoreCase))) ||
+                    (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB", StringComparison.OrdinalIgnoreCase))
+                ).ToArray();
+
+                foreach (var dp in debugProcesses)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[DEBUG] Process: Name='{dp.ProcessName}', Id={dp.Id}, Title='{dp.MainWindowTitle}'");
+                }
+
                 var processes = allProcesses.Where(p =>
                 {
                     var pn = p.ProcessName?.Trim() ?? "";
@@ -469,6 +481,12 @@ namespace NetworkConditionSimulator
                            pn.Equals("UnityPlayer", StringComparison.OrdinalIgnoreCase) ||
                            (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase));
                 }).ToArray();
+
+                System.Diagnostics.Debug.WriteLine($"[DEBUG] Matched processes: {processes.Length}");
+                foreach (var mp in processes)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[DEBUG] MATCHED: Name='{mp.ProcessName}', Id={mp.Id}");
+                }
 
                 if (processes.Length > 0)
                 {
