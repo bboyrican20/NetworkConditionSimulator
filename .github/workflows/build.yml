@@ -1,0 +1,91 @@
+name: Build Network Condition Simulator
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:  # Manual trigger from Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore NetworkConditionSimulator.csproj
+
+      - name: Build Release x64
+        run: dotnet build NetworkConditionSimulator.csproj -c Release -r win-x64 --no-restore -p:PlatformTarget=x64
+
+      - name: Publish single-file executable
+        run: |
+          dotnet publish NetworkConditionSimulator.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o ./publish
+
+      - name: Verify WinDivert files included
+        run: |
+          ls -la ./publish/
+          echo "Checking for WinDivert..."
+          if (Test-Path "./publish/WinDivert.dll") { echo "WinDivert.dll: OK" } else { echo "WinDivert.dll: MISSING" }
+          if (Test-Path "./publish/WinDivert64.sys") { echo "WinDivert64.sys: OK" } else { echo "WinDivert64.sys: MISSING" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetworkConditionSimulator-win-x64
+          path: ./publish/NetworkConditionSimulator.exe
+          retention-days: 30
+
+      - name: Upload full publish folder (with WinDivert driver)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetworkConditionSimulator-full-win-x64
+          path: ./publish/*
+          retention-days: 30
+
+  release:
+    name: Create Release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: NetworkConditionSimulator-win-x64
+          path: ./release
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Network Condition Simulator v${{ github.run_number }}
+          body: |
+            Automated build #${{ github.run_number }}
+
+            **Download:** `NetworkConditionSimulator.exe` (self-contained, includes WinDivert)
+
+            **Requirements:** Windows 10/11 x64, Run as Administrator
+          files: ./release/NetworkConditionSimulator.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
