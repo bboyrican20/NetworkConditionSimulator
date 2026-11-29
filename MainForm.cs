@@ -160,19 +160,34 @@ namespace NetworkConditionSimulator
             try
             {
                 LogMessage("Detecting ROB RUN game ports...", LogLevel.Info);
-                var ports = GamePortDetector.DetectGamePorts("ROB RUN");
+                var result = GamePortDetector.DetectGamePorts("ROB RUN");
 
                 string filter;
+                var ports = result.AllPorts;
+
+                if (result.Status == PortDetectionStatus.MultipleProcesses)
+                {
+                    LogMessage($"WARNING: Multiple processes matched 'ROB RUN': {string.Join(", ", result.MatchedProcesses.Select(p => $"{p.ProcessName} (PID:{p.ProcessId})"))}", LogLevel.Warning);
+                    LogMessage("Using ports from first match.", LogLevel.Warning);
+                }
+                else if (result.Status == PortDetectionStatus.NoProcessFound)
+                {
+                    LogMessage("No ROB RUN process found. Start the game first for auto-detection.", LogLevel.Warning);
+                }
+                else if (result.Status == PortDetectionStatus.Error)
+                {
+                    LogMessage($"Port detection error: {result.ErrorMessage}", LogLevel.Error);
+                }
+
                 if (ports.Count > 0)
                 {
                     filter = GamePortDetector.BuildFilter(ports, true);
-                    LogMessage($"Detected ports: {string.Join(", ", ports)}", LogLevel.Success);
+                    LogMessage($"Detected ports: {string.Join(", ", ports)} (Local: [{string.Join(",", result.LocalPorts)}], Remote: [{string.Join(",", result.RemotePorts)}])", LogLevel.Success);
                     LogMessage($"WinDivert filter: {filter}", LogLevel.Info);
                 }
                 else
                 {
                     filter = GamePortDetector.BuildFilter(new List<int>(), true);
-                    LogMessage("No ROB RUN process found. Start the game first for auto-detection.", LogLevel.Warning);
                     LogMessage("Using default filter for common game ports (7000-8000).", LogLevel.Info);
                 }
 
