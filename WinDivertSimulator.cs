@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -51,24 +52,24 @@ namespace NetworkConditionSimulator
         /// <summary>
         /// WINDIVERT_ADDRESS — exact layout from windivert.h (WinDivert 2.2.0)
         /// struct {
-        ///     WINDIVERT_LAYER Layer;
-        ///     UINT32 IfIdx;
-        ///     UINT32 SubIfIdx;
-        ///     UINT64 Timestamp;
-        ///     UINT8 Direction;
-        ///     UINT8 Padding[7];  // for 8-byte alignment
+        ///     WINDIVERT_LAYER Layer;    // 4 bytes
+        ///     UINT32 IfIdx;             // 4 bytes
+        ///     UINT32 SubIfIdx;          // 4 bytes
+        ///     UINT64 Timestamp;         // 8 bytes (8-byte aligned)
+        ///     UINT8 Direction;          // 1 byte
+        ///     // implicit padding to 8-byte boundary = 32 bytes total
         /// }
-        /// Total size: 4 + 4 + 4 + 8 + 1 + 7 = 28 bytes, aligned to 8 = 32 bytes
+        /// Default alignment (Pack=8 on x64) handles the 8-byte alignment of Timestamp automatically.
         /// </summary>
-        [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 32)]
+        [StructLayout(LayoutKind.Sequential)]
         private struct WINDIVERT_ADDRESS
         {
             public WinDivertLayer Layer;      // offset 0, 4 bytes
             public uint IfIdx;                // offset 4, 4 bytes
             public uint SubIfIdx;             // offset 8, 4 bytes
-            public ulong Timestamp;           // offset 12, 8 bytes (aligned)
-            public byte Direction;            // offset 20, 1 byte (0=Outbound, 1=Inbound)
-            // 7 bytes implicit padding to reach Size=32
+            public ulong Timestamp;           // offset 16, 8 bytes (8-byte aligned)
+            public byte Direction;            // offset 24, 1 byte (0=Outbound, 1=Inbound)
+            // 7 bytes implicit padding to reach multiple of 8 = 32 bytes total
         }
 
         /// <summary>
