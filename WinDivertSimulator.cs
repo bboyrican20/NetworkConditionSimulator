@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
@@ -105,9 +106,12 @@ namespace NetworkConditionSimulator
         private Task? _processingTask;
         private Task? _releaseTask;
         private Task? _interruptTask;
-        private readonly ConcurrentQueue<DelayedPacket> _delayQueue = new();
+        // Priority queue ordered by ReleaseTime (earliest first)
+        private readonly SortedSet<DelayedPacket> _delayQueue = new(DelayedPacketComparer.Instance);
+        private readonly object _delayQueueLock = new();
         private readonly object _randomLock = new();
         private readonly Random _random = new();
+        private long _packetSequence = 0;
 
         // Interruption state machine (time-driven, not per-packet)
         private volatile bool _isInterrupting = false;
@@ -223,7 +227,10 @@ namespace NetworkConditionSimulator
             }
 
             // Drain delay queue
-            while (_delayQueue.TryDequeue(out _)) { }
+            lock (_delayQueueLock)
+            {
+                _delayQueue.Clear();
+            }
 
             Log("WinDivert stopped");
         }
@@ -295,7 +302,10 @@ namespace NetworkConditionSimulator
                     }
 
                     // Drain queue
-                    while (_delayQueue.TryDequeue(out _)) { }
+                    lock (_delayQueueLock)
+                    {
+                        _delayQueue.Clear();
+                    }
 
                     // Open with new filter
                     _handle = WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
@@ -404,20 +414,29 @@ namespace NetworkConditionSimulator
                         Marshal.Copy(buffer, packetCopy, 0, (int)readLen);
 
                         var releaseTime = DateTime.UtcNow.AddMilliseconds(delay);
-                        _delayQueue.Enqueue(new DelayedPacket
+                        lock (_delayQueueLock)
                         {
-                            Buffer = packetCopy,
-                            Length = (uint)readLen,
-                            Address = addr,
-                            ReleaseTime = releaseTime
-                        });
-                        PacketsDelayed++;
+                            _delayQueue.Add(new DelayedPacket
+                            {
+                                Buffer = packetCopy,
+                                Length = (uint)readLen,
+                                Address = addr,
+                                ReleaseTime = releaseTime,
+                                Sequence = Interlocked.Increment(ref _packetSequence)
+                            });
+                            PacketsDelayed++;
 
-                        // Enforce max queue size atomically
-                        while (_delayQueue.Count > _config.MaxQueueSize)
-                        {
-                            if (_delayQueue.TryDequeue(out _))
-                                PacketsDropped++;
+                            // Enforce max queue size - remove oldest (latest release time)
+                            while (_delayQueue.Count > _config.MaxQueueSize)
+                            {
+                                var last = _delayQueue.Max;
+                                if (last != null)
+                                {
+                                    _delayQueue.Remove(last);
+                                    PacketsDropped++;
+                                }
+                                else break;
+                            }
                         }
                         continue;
                     }
@@ -437,29 +456,42 @@ namespace NetworkConditionSimulator
             {
                 var now = DateTime.UtcNow;
 
-                while (_delayQueue.TryPeek(out var packet) && packet.ReleaseTime <= now)
+                DelayedPacket? packetToRelease = null;
+                lock (_delayQueueLock)
                 {
-                    if (_delayQueue.TryDequeue(out packet))
+                    if (_delayQueue.Count > 0)
                     {
-                        IntPtr currentHandle;
-                        _handleLock.EnterReadLock();
-                        try
+                        var first = _delayQueue.Min;
+                        if (first != null && first.ReleaseTime <= now)
                         {
-                            currentHandle = _handle;
-                        }
-                        finally
-                        {
-                            _handleLock.ExitReadLock();
-                        }
-
-                        if (currentHandle != IntPtr.Zero)
-                        {
-                            SendPacket(currentHandle, packet.Buffer, packet.Length, ref packet.Address);
+                            _delayQueue.Remove(first);
+                            packetToRelease = first;
                         }
                     }
                 }
 
-                await Task.Delay(1);
+                if (packetToRelease != null)
+                {
+                    IntPtr currentHandle;
+                    _handleLock.EnterReadLock();
+                    try
+                    {
+                        currentHandle = _handle;
+                    }
+                    finally
+                    {
+                        _handleLock.ExitReadLock();
+                    }
+
+                    if (currentHandle != IntPtr.Zero)
+                    {
+                        SendPacket(currentHandle, packetToRelease.Buffer, packetToRelease.Length, ref packetToRelease.Address);
+                    }
+                }
+                else
+                {
+                    await Task.Delay(1);
+                }
             }
         }
 
@@ -543,52 +575,79 @@ namespace NetworkConditionSimulator
             {
                 lock (_randomLock)
                 {
-                    int corruptPos = payloadOffset + _random.Next(0, (int)length - payloadOffset);
-                    byte value = Marshal.ReadByte(buffer, corruptPos);
-                    // Flip a random bit
-                    Marshal.WriteByte(buffer, corruptPos, (byte)(value ^ (1 << _random.Next(0, 8))));
+                    int maxCorruptPos = (int)length - 1;
+                    if (payloadOffset < maxCorruptPos)
+                    {
+                        int corruptPos = payloadOffset + _random.Next(0, maxCorruptPos - payloadOffset + 1);
+                        // Bounds check
+                        if (corruptPos >= 0 && corruptPos < length)
+                        {
+                            byte value = Marshal.ReadByte(buffer, corruptPos);
+                            // Flip a random bit
+                            Marshal.WriteByte(buffer, corruptPos, (byte)(value ^ (1 << _random.Next(0, 8))));
+                        }
+                    }
                 }
             }
         }
 
         private int GetPayloadOffset(IntPtr buffer, uint length)
         {
-            if (length < 20) return -1; // Too small for IP header
+            // Minimum IPv4 header is 20 bytes
+            if (length < 20) return -1;
 
-            // Read IP version and IHL (first byte)
-            byte versionAndIhl = Marshal.ReadByte(buffer, 0);
-            byte ihl = (byte)(versionAndIhl & 0x0F); // Lower 4 bits = IHL in 32-bit words
-            int ipHeaderLen = ihl * 4;
-
-            if (ipHeaderLen < 20 || ipHeaderLen > length) return -1;
-
-            // Read protocol (offset 9 in IP header)
-            byte protocol = Marshal.ReadByte(buffer, 9);
-
-            int transportHeaderLen = 0;
-            if (protocol == 6) // TCP
+            try
             {
-                if (length < ipHeaderLen + 4) return -1;
-                // TCP data offset is at offset 12 in TCP header (high 4 bits)
-                byte tcpOffsetAndFlags = Marshal.ReadByte(buffer, ipHeaderLen + 12);
-                byte tcpDataOffset = (byte)(tcpOffsetAndFlags >> 4);
-                transportHeaderLen = tcpDataOffset * 4;
-                if (transportHeaderLen < 20) transportHeaderLen = 20;
+                // Read IP version and IHL (first byte)
+                byte versionAndIhl = Marshal.ReadByte(buffer, 0);
+                byte version = (byte)(versionAndIhl >> 4);
+                byte ihl = (byte)(versionAndIhl & 0x0F); // Lower 4 bits = IHL in 32-bit words
+
+                // Only support IPv4
+                if (version != 4) return -1;
+
+                int ipHeaderLen = ihl * 4;
+                if (ipHeaderLen < 20 || ipHeaderLen > length) return -1;
+
+                // Read protocol (offset 9 in IP header)
+                if (length < 10) return -1; // Need at least 10 bytes for protocol field
+                byte protocol = Marshal.ReadByte(buffer, 9);
+
+                int transportHeaderLen = 0;
+                if (protocol == 6) // TCP
+                {
+                    // Need at least 4 bytes of TCP header for data offset
+                    if (length < (uint)(ipHeaderLen + 4)) return -1;
+                    // TCP data offset is at offset 12 in TCP header (high 4 bits)
+                    if (length < (uint)(ipHeaderLen + 13)) return -1; // Need offset 12
+                    byte tcpOffsetAndFlags = Marshal.ReadByte(buffer, ipHeaderLen + 12);
+                    byte tcpDataOffset = (byte)(tcpOffsetAndFlags >> 4);
+                    transportHeaderLen = tcpDataOffset * 4;
+                    if (transportHeaderLen < 20) transportHeaderLen = 20;
+                    // Validate TCP header doesn't exceed packet
+                    if (ipHeaderLen + transportHeaderLen > length) return -1;
+                }
+                else if (protocol == 17) // UDP
+                {
+                    transportHeaderLen = 8;
+                    if (ipHeaderLen + transportHeaderLen > length) return -1;
+                }
+                else
+                {
+                    // Other protocols (ICMP, etc.) - don't corrupt
+                    return -1;
+                }
+
+                int totalHeaderLen = ipHeaderLen + transportHeaderLen;
+                if (totalHeaderLen >= length) return -1;
+
+                return totalHeaderLen;
             }
-            else if (protocol == 17) // UDP
+            catch
             {
-                transportHeaderLen = 8;
-            }
-            else
-            {
-                // Other protocols (ICMP, etc.) - don't corrupt
+                // Any access violation or other error - don't corrupt
                 return -1;
             }
-
-            int totalHeaderLen = ipHeaderLen + transportHeaderLen;
-            if (totalHeaderLen >= length) return -1;
-
-            return totalHeaderLen;
         }
 
         private int CalculateDelay()
@@ -613,6 +672,13 @@ namespace NetworkConditionSimulator
 
         private void SendPacket(IntPtr handle, IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
+            // Validate handle and length
+            if (handle == IntPtr.Zero || buffer == IntPtr.Zero || length == 0 || length > 65535)
+            {
+                PacketsSentFailed++;
+                return;
+            }
+
             WinDivertHelperCalcChecksums(buffer, length, ref addr, 0);
 
             uint writeLen = 0;
@@ -625,6 +691,13 @@ namespace NetworkConditionSimulator
 
         private void SendPacket(IntPtr handle, byte[] buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
+            // Validate handle and buffer
+            if (handle == IntPtr.Zero || buffer == null || length == 0 || length > 65535 || length > buffer.Length)
+            {
+                PacketsSentFailed++;
+                return;
+            }
+
             IntPtr unmanagedBuffer = Marshal.AllocHGlobal((int)length);
             try
             {
@@ -649,12 +722,36 @@ namespace NetworkConditionSimulator
 
         #region Helper Classes
 
-        private class DelayedPacket
+        private class DelayedPacket : IComparable<DelayedPacket>
         {
             public byte[]? Buffer;
             public uint Length;
             public WINDIVERT_ADDRESS Address;
             public DateTime ReleaseTime;
+            // Unique sequence number to handle packets with same ReleaseTime
+            public long Sequence;
+
+            public int CompareTo(DelayedPacket? other)
+            {
+                if (other == null) return 1;
+                int timeCompare = ReleaseTime.CompareTo(other.ReleaseTime);
+                if (timeCompare != 0) return timeCompare;
+                return Sequence.CompareTo(other.Sequence);
+            }
+        }
+
+        private class DelayedPacketComparer : IComparer<DelayedPacket>
+        {
+            public static readonly DelayedPacketComparer Instance = new();
+            private DelayedPacketComparer() { }
+
+            public int Compare(DelayedPacket? x, DelayedPacket? y)
+            {
+                if (x == null && y == null) return 0;
+                if (x == null) return -1;
+                if (y == null) return 1;
+                return x.CompareTo(y);
+            }
         }
 
         #endregion
