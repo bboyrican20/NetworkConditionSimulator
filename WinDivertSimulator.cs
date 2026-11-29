@@ -59,22 +59,22 @@ namespace NetworkConditionSimulator
             public uint Length;
         }
 
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr WinDivertOpen(string filter, WinDivertLayer layer, short priority, WinDivertFlags flags);
 
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
         private static extern bool WinDivertClose(IntPtr handle);
 
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
         private static extern bool WinDivertRecv(IntPtr handle, IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, out uint readLen);
 
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
         private static extern bool WinDivertSend(IntPtr handle, IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, out uint writeLen);
 
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
         private static extern bool WinDivertHelperCalcChecksums(IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, uint flags);
 
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
         private static extern IntPtr WinDivertGetErrorString(int error);
 
         #endregion
