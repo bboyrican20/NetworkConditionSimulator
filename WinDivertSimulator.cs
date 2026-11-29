@@ -499,6 +499,7 @@ namespace NetworkConditionSimulator
                 if (processes.Length > 0)
                 {
                     int pid = processes[0].Id;
+                    LogDebug($"Running netstat for PID {pid}");
 
                     var psi = new ProcessStartInfo
                     {
@@ -513,10 +514,16 @@ namespace NetworkConditionSimulator
                     string output = proc.StandardOutput.ReadToEnd();
                     proc.WaitForExit();
 
+                    LogDebug($"netstat output length: {output.Length} chars");
+                    // Log first 2000 chars of netstat for debugging
+                    if (output.Length > 0)
+                        LogDebug($"netstat sample: {output.Substring(0, Math.Min(2000, output.Length))}");
+
                     foreach (var line in output.Split('\n'))
                     {
                         if (line.Contains($"  {pid}  ") || line.EndsWith($" {pid}"))
                         {
+                            LogDebug($"netstat match: {line.Trim()}");
                             var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                             if (parts.Length >= 3)
                             {
@@ -524,14 +531,20 @@ namespace NetworkConditionSimulator
                                 var colonIdx = localAddr.LastIndexOf(':');
                                 if (colonIdx > 0 && int.TryParse(localAddr.Substring(colonIdx + 1), out int port))
                                 {
+                                    LogDebug($"Found port: {port}");
                                     ports.Add(port);
                                 }
                             }
                         }
                     }
+
+                    LogDebug($"Total ports found: {ports.Count}");
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogDebug($"Exception: {ex.Message}");
+            }
 
             return ports.ToList();
         }
