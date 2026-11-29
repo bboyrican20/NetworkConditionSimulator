@@ -25,11 +25,9 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />
-    <PackageReference Include="WinDivert" Version="1.0.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- WinDivert binaries are now restored via NuGet package above -->
     <None Update="WinDivert.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Visible>false</Visible>
