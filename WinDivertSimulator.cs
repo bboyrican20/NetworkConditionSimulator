@@ -101,9 +101,9 @@ namespace NetworkConditionSimulator
         private readonly SimulatorConfig _config;
         private IntPtr _handle = IntPtr.Zero;
         private readonly CancellationTokenSource _cts = new();
-        private readonly Task _processingTask;
-        private readonly Task _releaseTask;
-        private readonly Task _interruptTask;
+        private Task? _processingTask;
+        private Task? _releaseTask;
+        private Task? _interruptTask;
         private readonly ConcurrentQueue<DelayedPacket> _delayQueue = new();
         private readonly object _randomLock = new();
         private readonly Random _random = new();
@@ -134,9 +134,7 @@ namespace NetworkConditionSimulator
         public WinDivertSimulator(SimulatorConfig? config = null)
         {
             _config = config ?? new SimulatorConfig();
-            _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
-            _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
-            _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
+            // Tasks started in Start() to avoid running before handle is valid
         }
 
         #endregion
@@ -161,6 +159,11 @@ namespace NetworkConditionSimulator
                     _handle = IntPtr.Zero;
                     return false;
                 }
+
+                // Start background tasks AFTER handle is valid
+                _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
+                _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
+                _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
 
                 // Reset interrupt state machine on new start
                 _interruptInitialized = false;
@@ -229,6 +232,16 @@ namespace NetworkConditionSimulator
             {
                 Log($"Restarting WinDivert with new filter: {filter}");
 
+                // Cancel current tasks
+                _cts.Cancel();
+                var oldTasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
+                if (oldTasks.Length > 0)
+                    Task.WaitAll(oldTasks, TimeSpan.FromSeconds(2));
+
+                // Create new cancellation token source for new tasks
+                _cts.Dispose();
+                _cts = new CancellationTokenSource();
+
                 // Close current handle
                 WinDivertClose(_handle);
                 _handle = IntPtr.Zero;
@@ -246,6 +259,17 @@ namespace NetworkConditionSimulator
                     Log($"Failed to reopen WinDivert with new filter: {errorMsg} (Error {error})");
                     return;
                 }
+
+                // Start new background tasks with new handle
+                _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
+                _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
+                _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
+
+                // Reset interrupt state machine on new start
+                _interruptInitialized = false;
+                _isInterrupting = false;
+                _interruptWindowEnd = DateTime.MinValue;
+                _nextInterruptWindowStart = DateTime.MinValue;
 
                 Log($"WinDivert reopened with filter: {filter}");
             }
@@ -574,7 +598,9 @@ namespace NetworkConditionSimulator
             try
             {
                 // Wait longer for tasks to complete on heavy load
-                Task.WaitAll(new[] { _processingTask, _releaseTask, _interruptTask }, TimeSpan.FromSeconds(5));
+                var tasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
+                if (tasks.Length > 0)
+                    Task.WaitAll(tasks, TimeSpan.FromSeconds(5));
             }
             catch { }
         }
