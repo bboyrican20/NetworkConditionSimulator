@@ -18,7 +18,7 @@ jobs:
   build:
     name: Build Windows x64
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     defaults:
       run:
         shell: pwsh
@@ -32,78 +32,16 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Download WinDivert binaries
+      - name: Verify WinDivert binaries exist
         run: |
-          Write-Host "Downloading WinDivert..." -ForegroundColor Cyan
-          $version = "2.2.0"
-          $zip = "WinDivert.zip"
-
-          # Try GitHub releases (basil00/WinDivert repo)
-          $urls = @(
-            "https://github.com/basil00/WinDivert/releases/download/v$version/WinDivert-$version.zip",
-            # SourceForge mirror
-            "https://sourceforge.net/projects/divert.mirror/files/WinDivert-$version.zip/download"
-          )
-
-          $success = $false
-          foreach ($url in $urls) {
-            try {
-              Write-Host "Trying: $url" -ForegroundColor Yellow
-              Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -MaximumRedirection 5
-              $size = (Get-Item $zip).Length
-              Write-Host "Downloaded $size bytes" -ForegroundColor Green
-
-              # Verify it's actually a ZIP (check PK magic bytes)
-              $bytes = [System.IO.File]::ReadAllBytes($zip)
-              if ($bytes.Length -ge 2 -and $bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B) {
-                Write-Host "Valid ZIP file detected" -ForegroundColor Green
-                $success = $true
-                break
-              } else {
-                Write-Host "Not a ZIP file (likely HTML page), trying next..." -ForegroundColor Yellow
-                Remove-Item $zip -Force -ErrorAction SilentlyContinue
-              }
-            } catch {
-              Write-Host "Failed: $_" -ForegroundColor Red
-              Remove-Item $zip -Force -ErrorAction SilentlyContinue
-            }
-          }
-
-          if (-not $success) {
-            Write-Host "All download sources failed" -ForegroundColor Red
-            exit 1
-          }
-
-          # Extract
-          Expand-Archive -Path $zip -DestinationPath . -Force
-
-          # Find x64 files (recursive search)
-          $dll = Get-ChildItem -Recurse -Filter "WinDivert.dll" | Where-Object { $_.FullName -match "x64|amd64" } | Select-Object -First 1
-          $sys = Get-ChildItem -Recurse -Filter "WinDivert64.sys" | Where-Object { $_.FullName -match "x64|amd64" } | Select-Object -First 1
-
-          if (-not $dll) { $dll = Get-ChildItem -Recurse -Filter "WinDivert.dll" | Select-Object -First 1 }
-          if (-not $sys) { $sys = Get-ChildItem -Recurse -Filter "WinDivert64.sys" | Select-Object -First 1 }
-
-          if ($dll) {
-            Move-Item $dll.FullName -Destination "WinDivert.dll" -Force
+          if (Test-Path "WinDivert.dll" -and Test-Path "WinDivert64.sys") {
             Write-Host "WinDivert.dll: OK ($(Get-Item WinDivert.dll).Length bytes)" -ForegroundColor Green
-          } else {
-            Write-Host "WinDivert.dll: NOT FOUND" -ForegroundColor Red
-            Get-ChildItem -Recurse -Filter "*.dll" | Format-Table FullName
-            exit 1
-          }
-
-          if ($sys) {
-            Move-Item $sys.FullName -Destination "WinDivert64.sys" -Force
             Write-Host "WinDivert64.sys: OK ($(Get-Item WinDivert64.sys).Length bytes)" -ForegroundColor Green
           } else {
-            Write-Host "WinDivert64.sys: NOT FOUND" -ForegroundColor Red
-            Get-ChildItem -Recurse -Filter "*.sys" | Format-Table FullName
+            Write-Host "ERROR: WinDivert binaries not found in repository!" -ForegroundColor Red
+            Write-Host "Please ensure WinDivert.dll and WinDivert64.sys are committed to the repo root." -ForegroundColor Red
             exit 1
           }
-
-          Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path "WinDivert*" -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Restore dependencies
         run: dotnet restore NetworkConditionSimulator.csproj -v n
