@@ -41,14 +41,15 @@ namespace NetworkConditionSimulator
             NoZeroChecksum = 8
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 32)]
         private struct WINDIVERT_ADDRESS
         {
-            public WinDivertLayer Layer;
-            public uint IfIdx;
-            public uint SubIfIdx;
-            public ulong Timestamp;
-            public uint Direction; // 0=Outbound, 1=Inbound
+            public WinDivertLayer Layer;      // offset 0, 4 bytes
+            public uint IfIdx;                // offset 4, 4 bytes
+            public uint SubIfIdx;             // offset 8, 4 bytes
+            public ulong Timestamp;           // offset 16, 8 bytes (8-byte aligned)
+            public byte Direction;            // offset 24, 1 byte (0=Outbound, 1=Inbound)
+            // 7 bytes implicit padding to reach Size=32
         }
 
         [StructLayout(LayoutKind.Sequential)]
