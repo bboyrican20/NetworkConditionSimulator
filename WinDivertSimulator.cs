@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
@@ -13,7 +12,7 @@ namespace NetworkConditionSimulator
     /// <summary>
     /// Advanced network condition simulator using WinDivert for true packet-level manipulation.
     /// Supports: Latency, Jitter, Packet Loss, Packet Corruption, Connection Interruption.
-    /// Requires WinDivert.dll and WinDivert64.sys (included in NuGet package).
+    /// Requires WinDivert.dll and WinDivert64.sys (included in project).
     /// </summary>
     public class WinDivertSimulator : IDisposable
     {
@@ -116,13 +115,13 @@ namespace NetworkConditionSimulator
 
         public bool IsRunning => _handle != IntPtr.Zero;
 
-        public event Action<string> OnLog;
+        public event Action<string>? OnLog;
 
         #endregion
 
         #region Constructor
 
-        public WinDivertSimulator(SimulatorConfig config = null)
+        public WinDivertSimulator(SimulatorConfig? config = null)
         {
             _config = config ?? new SimulatorConfig();
             _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
@@ -172,7 +171,6 @@ namespace NetworkConditionSimulator
                 _handle = IntPtr.Zero;
             }
 
-            // Clear queue
             while (_delayQueue.TryDequeue(out _)) { }
 
             Log("WinDivert stopped");
@@ -198,7 +196,6 @@ namespace NetworkConditionSimulator
             {
                 _config.Filter = filter;
             }
-            // Requires restart
         }
 
         #endregion
@@ -234,28 +231,24 @@ namespace NetworkConditionSimulator
                     PacketsProcessed++;
                     BytesProcessed += readLen;
 
-                    // Check interrupt state
                     if (ShouldInterrupt(addr))
                     {
                         PacketsDropped++;
-                        continue; // Drop packet (simulate connection interruption)
+                        continue;
                     }
 
-                    // Apply packet loss
                     if (ShouldDropPacket())
                     {
                         PacketsDropped++;
                         continue;
                     }
 
-                    // Apply corruption
                     if (ShouldCorruptPacket())
                     {
                         CorruptPacket(buffer, readLen);
                         PacketsCorrupted++;
                     }
 
-                    // Apply latency/jitter
                     int delay = CalculateDelay();
                     if (delay > 0)
                     {
@@ -272,16 +265,14 @@ namespace NetworkConditionSimulator
                         });
                         PacketsDelayed++;
 
-                        // Prevent queue overflow
                         if (_delayQueue.Count > _config.MaxQueueSize)
                         {
                             if (_delayQueue.TryDequeue(out _))
                                 PacketsDropped++;
                         }
-                        continue; // Don't send now, will be released later
+                        continue;
                     }
 
-                    // Send immediately (no delay)
                     SendPacket(buffer, readLen, ref addr);
                 }
             }
@@ -305,7 +296,7 @@ namespace NetworkConditionSimulator
                     }
                 }
 
-                await Task.Delay(1); // 1ms precision
+                await Task.Delay(1);
             }
         }
 
@@ -319,7 +310,6 @@ namespace NetworkConditionSimulator
 
             if (!_isInterrupting)
             {
-                // Check if it's time to start interrupting
                 if (elapsedSinceToggle >= config.InterruptIntervalMs)
                 {
                     _isInterrupting = true;
@@ -329,7 +319,6 @@ namespace NetworkConditionSimulator
             }
             else
             {
-                // Check if it's time to stop interrupting
                 if (elapsedSinceToggle >= config.InterruptDurationMs)
                 {
                     _isInterrupting = false;
@@ -357,8 +346,6 @@ namespace NetworkConditionSimulator
 
         private void CorruptPacket(IntPtr buffer, uint length)
         {
-            // Flip a random bit in the payload (after headers)
-            // This simulates bit errors / corruption
             int headerOffset = EstimateHeaderOffset(buffer, length);
             if (headerOffset < length - 1)
             {
@@ -370,8 +357,6 @@ namespace NetworkConditionSimulator
 
         private int EstimateHeaderOffset(IntPtr buffer, uint length)
         {
-            // Rough estimate: Ethernet(14) + IPv4(20) + TCP(20) = 54 or UDP(8) = 42
-            // For simplicity, assume minimum 42 bytes headers
             return Math.Min(54, (int)length / 2);
         }
 
@@ -399,7 +384,6 @@ namespace NetworkConditionSimulator
             {
                 Marshal.Copy(buffer, 0, unmanagedBuffer, (int)length);
 
-                // Recalculate checksums after any modification
                 WinDivertHelperCalcChecksums(unmanagedBuffer, length, ref addr, 0);
 
                 uint writeLen = 0;
@@ -413,7 +397,6 @@ namespace NetworkConditionSimulator
 
         private void SendPacket(IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
-            // Recalculate checksums
             WinDivertHelperCalcChecksums(buffer, length, ref addr, 0);
 
             uint writeLen = 0;
@@ -426,7 +409,7 @@ namespace NetworkConditionSimulator
 
         private class DelayedPacket
         {
-            public byte[] Buffer;
+            public byte[]? Buffer;
             public uint Length;
             public WINDIVERT_ADDRESS Address;
             public DateTime ReleaseTime;
@@ -472,11 +455,9 @@ namespace NetworkConditionSimulator
 
             try
             {
-                // Get process ID
                 var processes = Process.GetProcessesByName(processName);
                 if (processes.Length == 0)
                 {
-                    // Try alternative names
                     processes = Process.GetProcessesByName("RobRun");
                     if (processes.Length == 0)
                         processes = Process.GetProcessesByName("ROB_RUN");
@@ -486,7 +467,6 @@ namespace NetworkConditionSimulator
                 {
                     int pid = processes[0].Id;
 
-                    // Use netstat to find connections
                     var psi = new ProcessStartInfo
                     {
                         FileName = "netstat.exe",
@@ -504,7 +484,6 @@ namespace NetworkConditionSimulator
                     {
                         if (line.Contains($"  {pid}  ") || line.EndsWith($" {pid}"))
                         {
-                            // Parse: Proto Local Address Foreign Address State PID
                             var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                             if (parts.Length >= 3)
                             {

@@ -14,11 +14,11 @@ namespace NetworkConditionSimulator
     public partial class MainForm : Form
     {
         // Network adapter management
-        private NetworkAdapterInfo _selectedAdapter;
+        private NetworkAdapterInfo? _selectedAdapter;
         private readonly List<NetworkAdapterInfo> _adapters = new();
 
         // Simulators
-        private WinDivertSimulator _windivertSimulator;
+        private WinDivertSimulator? _windivertSimulator;
         private bool _useWinDivert = true;
 
         // Active network conditions
@@ -29,7 +29,7 @@ namespace NetworkConditionSimulator
         private readonly List<string> _appliedFirewallRules = new();
 
         // Monitoring
-        private System.Windows.Forms.Timer _monitorTimer;
+        private System.Windows.Forms.Timer? _monitorTimer;
         private long _lastBytesSent = 0;
         private long _lastBytesReceived = 0;
         private DateTime _lastMonitorTime = DateTime.Now;
@@ -719,13 +719,13 @@ namespace NetworkConditionSimulator
 
     public class NetworkAdapterInfo
     {
-        public string Name { get; set; }
-        public string Description { get; set; }
-        public string DeviceId { get; set; }
-        public string MacAddress { get; set; }
+        public string? Name { get; set; }
+        public string? Description { get; set; }
+        public string? DeviceId { get; set; }
+        public string? MacAddress { get; set; }
         public long Speed { get; set; }
-        public string NetConnectionId { get; set; }
-        public string[] IPAddresses { get; set; }
+        public string? NetConnectionId { get; set; }
+        public string[]? IPAddresses { get; set; }
     }
 
     public class NetworkConditions

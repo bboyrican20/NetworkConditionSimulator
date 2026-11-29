@@ -576,10 +576,9 @@ namespace NetworkConditionSimulator
             this.txtLog.Font = new System.Drawing.Font("Consolas", 9F);
             this.txtLog.ForeColor = System.Drawing.Color.White;
             this.txtLog.Location = new System.Drawing.Point(3, 3);
-            this.txtLog.Multiline = true;
-            this.txtLog.Name = "txtLog";
+                        this.txtLog.Name = "txtLog";
             this.txtLog.ReadOnly = true;
-            this.txtLog.ScrollBars = System.Windows.Forms.ScrollBars.Both;
+            this.txtLog.ScrollBars = System.Windows.Forms.RichTextBoxScrollBars.Both;
             this.txtLog.Size = new System.Drawing.Size(936, 666);
             this.txtLog.TabIndex = 0;
             this.txtLog.WordWrap = false;
@@ -691,7 +690,7 @@ namespace NetworkConditionSimulator
         private System.Windows.Forms.Label lblUploadRate;
         private System.Windows.Forms.Label lblConnectionStatus;
         private System.Windows.Forms.TabPage tabLog;
-        private System.Windows.Forms.TextBox txtLog;
+        private System.Windows.Forms.RichTextBox txtLog;
         private System.Windows.Forms.TabPage tabInfo;
         private System.Windows.Forms.TextBox txtInfo;
         private System.Windows.Forms.ToolTip toolTip;
