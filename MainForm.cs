@@ -37,6 +37,10 @@ namespace NetworkConditionSimulator
         public MainForm()
         {
             InitializeComponent();
+
+            // Clean up any orphaned firewall rules from previous runs
+            CleanupOrphanedFirewallRules();
+
             InitializeNetworkAdapters();
             InitializeMonitoring();
             InitializeWinDivert();
@@ -158,24 +162,26 @@ namespace NetworkConditionSimulator
                 LogMessage("Detecting ROB RUN game ports...", LogLevel.Info);
                 var ports = GamePortDetector.DetectGamePorts("ROB RUN");
 
+                string filter;
                 if (ports.Count > 0)
                 {
-                    string filter = GamePortDetector.BuildFilter(ports, true);
+                    filter = GamePortDetector.BuildFilter(ports, true);
                     LogMessage($"Detected ports: {string.Join(", ", ports)}", LogLevel.Success);
                     LogMessage($"WinDivert filter: {filter}", LogLevel.Info);
-
-                    if (_windivertSimulator != null)
-                    {
-                        _windivertSimulator.SetFilter(filter);
-                    }
-
-                    txtFilter.Invoke(() => txtFilter.Text = filter);
                 }
                 else
                 {
+                    filter = GamePortDetector.BuildFilter(new List<int>(), true);
                     LogMessage("No ROB RUN process found. Start the game first for auto-detection.", LogLevel.Warning);
                     LogMessage("Using default filter for common game ports (7000-8000).", LogLevel.Info);
                 }
+
+                if (_windivertSimulator != null)
+                {
+                    _windivertSimulator.SetFilter(filter);
+                }
+
+                txtFilter.Invoke(() => txtFilter.Text = filter);
             }
             catch (Exception ex)
             {
@@ -321,10 +327,8 @@ namespace NetworkConditionSimulator
                     e.Cancel = true;
                     return;
                 }
-                else if (result == DialogResult.Yes)
-                {
-                    EmergencyRestore();
-                }
+                // Always restore on close (Yes or No) - No just skips the prompt but still cleans up
+                EmergencyRestore();
             }
         }
 
@@ -422,13 +426,14 @@ namespace NetworkConditionSimulator
             }
         }
 
+        private CancellationTokenSource? _interruptCts;
+
         private bool ApplyConnectionInterruption(NetworkConditions conditions)
         {
             try
             {
                 string adapterName = _selectedAdapter.NetConnectionId;
                 string ruleNameBlock = "NetworkSimulator_BlockAll";
-                string ruleNameAllow = "NetworkSimulator_AllowAll";
 
                 string blockCmd = $"advfirewall firewall add rule name=\"{ruleNameBlock}\" " +
                     $"dir=out action=block interface={adapterName} enable=yes profile=any";
@@ -441,7 +446,8 @@ namespace NetworkConditionSimulator
                 _appliedFirewallRules.Add(ruleNameBlock);
                 _appliedFirewallRules.Add(ruleNameBlock + "_In");
 
-                Task.Run(() => RunInterruptionCycle(conditions, ruleNameBlock, ruleNameBlock + "_In"));
+                _interruptCts = new CancellationTokenSource();
+                _ = Task.Run(() => RunInterruptionCycleAsync(conditions, ruleNameBlock, ruleNameBlock + "_In", _interruptCts.Token));
 
                 return true;
             }
@@ -452,13 +458,13 @@ namespace NetworkConditionSimulator
             }
         }
 
-        private async Task RunInterruptionCycle(NetworkConditions conditions, string ruleOut, string ruleIn)
+        private async Task RunInterruptionCycleAsync(NetworkConditions conditions, string ruleOut, string ruleIn, CancellationToken token)
         {
             bool blocked = false;
 
-            while (_isSimulating && conditions.InterruptConnection)
+            try
             {
-                try
+                while (!token.IsCancellationRequested && conditions.InterruptConnection)
                 {
                     if (!blocked)
                     {
@@ -478,19 +484,23 @@ namespace NetworkConditionSimulator
                     int waitMs = blocked ? conditions.InterruptDurationMs :
                         (conditions.InterruptIntervalMs - conditions.InterruptDurationMs);
 
-                    await Task.Delay(waitMs);
-                }
-                catch (Exception ex)
-                {
-                    this.Invoke(() => LogMessage($"Interruption cycle error: {ex.Message}", LogLevel.Error));
-                    break;
+                    try
+                    {
+                        await Task.Delay(waitMs, token);
+                    }
+                    catch (TaskCanceledException)
+                    {
+                        break;
+                    }
                 }
             }
-
-            if (blocked)
+            finally
             {
-                RunNetsh($"advfirewall firewall set rule name=\"{ruleOut}\" new enable=no");
-                RunNetsh($"advfirewall firewall set rule name=\"{ruleIn}\" new enable=no");
+                if (blocked)
+                {
+                    RunNetsh($"advfirewall firewall set rule name=\"{ruleOut}\" new enable=no");
+                    RunNetsh($"advfirewall firewall set rule name=\"{ruleIn}\" new enable=no");
+                }
             }
         }
 
@@ -500,6 +510,11 @@ namespace NetworkConditionSimulator
 
             _isSimulating = false;
             _monitorTimer.Stop();
+
+            // Cancel interruption cycle
+            _interruptCts?.Cancel();
+            _interruptCts?.Dispose();
+            _interruptCts = null;
 
             if (_useWinDivert && _windivertSimulator != null)
             {
@@ -521,6 +536,11 @@ namespace NetworkConditionSimulator
             _isSimulating = false;
             _monitorTimer.Stop();
 
+            // Cancel interruption cycle
+            _interruptCts?.Cancel();
+            _interruptCts?.Dispose();
+            _interruptCts = null;
+
             if (_windivertSimulator != null)
             {
                 _windivertSimulator.Stop();
@@ -528,18 +548,38 @@ namespace NetworkConditionSimulator
 
             RestoreNetwork();
 
-            try
-            {
-                RunNetsh("interface ipv4 reset");
-                RunNetsh("winsock reset");
-            }
-            catch { }
+            // Also clean up any firewall rules that might have been created with known patterns
+            CleanupOrphanedFirewallRules();
 
             LogMessage("=== EMERGENCY RESTORE COMPLETE ===", LogLevel.Success);
-            MessageBox.Show("Network has been restored to default state.", "Emergency Restore",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(
+                "Network simulation stopped and firewall rules removed.\n\n" +
+                "If network issues persist, restart your computer or run:\n" +
+                "  netsh winsock reset\n" +
+                "  netsh interface ipv4 reset\n" +
+                "(requires reboot)",
+                "Emergency Restore Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             UpdateUIState();
+        }
+
+        private void CleanupOrphanedFirewallRules()
+        {
+            // Remove any rules matching our naming pattern
+            var rulePatterns = new[]
+            {
+                "NetworkSimulator_BlockAll*",
+                "NetworkSimulator_AllowAll*"
+            };
+
+            foreach (var pattern in rulePatterns)
+            {
+                try
+                {
+                    RunNetsh($"advfirewall firewall delete rule name=\"{pattern}\"");
+                }
+                catch { }
+            }
         }
 
         private void RestoreNetwork()
@@ -557,28 +597,45 @@ namespace NetworkConditionSimulator
 
         private string RunNetsh(string arguments)
         {
+            // Must use UseShellExecute=true for Verb="runas" to work
             var psi = new ProcessStartInfo
             {
                 FileName = "netsh.exe",
                 Arguments = arguments,
-                UseShellExecute = false,
+                UseShellExecute = true,  // Required for elevation
                 CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                Verb = "runas"
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
             };
 
-            using var process = Process.Start(psi);
-            string output = process.StandardOutput.ReadToEnd();
-            string error = process.StandardError.ReadToEnd();
-            process.WaitForExit(5000);
-
-            if (process.ExitCode != 0 && !string.IsNullOrWhiteSpace(error))
+            try
             {
-                LogMessage($"netsh {arguments} -> Exit: {process.ExitCode}, Error: {error.Trim()}", LogLevel.Error);
-            }
+                using var process = Process.Start(psi);
+                if (process == null)
+                {
+                    LogMessage($"netsh {arguments} -> Failed to start process (elevation denied?)", LogLevel.Error);
+                    return "";
+                }
+                process.WaitForExit(10000);
 
-            return output;
+                // With UseShellExecute=true, we can't capture output directly
+                // Check exit code via a separate non-elevated query if needed
+                if (process.ExitCode != 0)
+                {
+                    LogMessage($"netsh {arguments} -> Exit code: {process.ExitCode} (may require admin)", LogLevel.Warning);
+                }
+                return "";
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) // ERROR_CANCELLED (UAC denied)
+            {
+                LogMessage($"netsh {arguments} -> Elevation denied by user (UAC)", LogLevel.Error);
+                return "";
+            }
+            catch (Exception ex)
+            {
+                LogMessage($"netsh {arguments} -> Exception: {ex.Message}", LogLevel.Error);
+                return "";
+            }
         }
 
         #endregion
@@ -592,7 +649,11 @@ namespace NetworkConditionSimulator
             try
             {
                 var interfaces = NetworkInterface.GetAllNetworkInterfaces();
-                var ni = interfaces.FirstOrDefault(i => i.Name == _selectedAdapter.NetConnectionId ||
+                // Match by MAC address (most reliable) then fall back to name/description
+                var ni = interfaces.FirstOrDefault(i =>
+                    !string.IsNullOrEmpty(_selectedAdapter.MacAddress) &&
+                    i.GetPhysicalAddress().ToString().Equals(_selectedAdapter.MacAddress, StringComparison.OrdinalIgnoreCase))
+                    ?? interfaces.FirstOrDefault(i => i.Name == _selectedAdapter.NetConnectionId ||
                     i.Description == _selectedAdapter.Description);
 
                 if (ni != null)
@@ -646,15 +707,9 @@ namespace NetworkConditionSimulator
                 lblBytesProcessed.Invoke(() =>
                     lblBytesProcessed.Text = $"Data: {_windivertSimulator.BytesProcessed / 1024.0 / 1024.0:F2} MB");
                 lblQueueSize.Invoke(() =>
-                    lblQueueSize.Text = $"Queue: {GetQueueSize()}");
+                    lblQueueSize.Text = $"Queue: {_windivertSimulator.QueueSize}");
             }
             catch { }
-        }
-
-        private int GetQueueSize()
-        {
-            // Access private field via reflection or add public property
-            return 0; // Simplified
         }
 
         private void UpdateAdapterInfoDisplay()

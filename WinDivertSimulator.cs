@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -101,19 +102,27 @@ namespace NetworkConditionSimulator
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _processingTask;
         private readonly Task _releaseTask;
+        private readonly Task _interruptTask;
         private readonly ConcurrentQueue<DelayedPacket> _delayQueue = new();
+        private readonly object _randomLock = new();
         private readonly Random _random = new();
+
+        // Interruption state machine (time-driven, not per-packet)
         private volatile bool _isInterrupting = false;
-        private DateTime _lastInterruptToggle = DateTime.MinValue;
+        private DateTime _interruptWindowEnd = DateTime.MinValue;
+        private DateTime _nextInterruptWindowStart = DateTime.MinValue;
+        private bool _interruptInitialized = false;
 
         // Statistics
         public long PacketsProcessed { get; private set; }
         public long PacketsDelayed { get; private set; }
         public long PacketsDropped { get; private set; }
         public long PacketsCorrupted { get; private set; }
+        public long PacketsSentFailed { get; private set; }
         public long BytesProcessed { get; private set; }
 
         public bool IsRunning => _handle != IntPtr.Zero;
+        public int QueueSize => _delayQueue.Count;
 
         public event Action<string>? OnLog;
 
@@ -126,6 +135,7 @@ namespace NetworkConditionSimulator
             _config = config ?? new SimulatorConfig();
             _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
             _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
+            _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
         }
 
         #endregion
@@ -151,6 +161,12 @@ namespace NetworkConditionSimulator
                     return false;
                 }
 
+                // Reset interrupt state machine on new start
+                _interruptInitialized = false;
+                _isInterrupting = false;
+                _interruptWindowEnd = DateTime.MinValue;
+                _nextInterruptWindowStart = DateTime.MinValue;
+
                 Log($"WinDivert started with filter: {_config.Filter}");
                 return true;
             }
@@ -171,6 +187,7 @@ namespace NetworkConditionSimulator
                 _handle = IntPtr.Zero;
             }
 
+            // Drain delay queue
             while (_delayQueue.TryDequeue(out _)) { }
 
             Log("WinDivert stopped");
@@ -194,7 +211,46 @@ namespace NetworkConditionSimulator
         {
             lock (_config)
             {
+                if (_config.Filter == filter) return;
                 _config.Filter = filter;
+            }
+
+            // If running, need to reopen handle with new filter
+            if (_handle != IntPtr.Zero)
+            {
+                RestartWithNewFilter(filter);
+            }
+        }
+
+        private void RestartWithNewFilter(string filter)
+        {
+            try
+            {
+                Log($"Restarting WinDivert with new filter: {filter}");
+
+                // Close current handle
+                WinDivertClose(_handle);
+                _handle = IntPtr.Zero;
+
+                // Drain queue
+                while (_delayQueue.TryDequeue(out _)) { }
+
+                // Open with new filter
+                _handle = WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
+
+                if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
+                    Log($"Failed to reopen WinDivert with new filter: {errorMsg} (Error {error})");
+                    return;
+                }
+
+                Log($"WinDivert reopened with filter: {filter}");
+            }
+            catch (Exception ex)
+            {
+                Log($"Exception restarting WinDivert: {ex.Message}");
             }
         }
 
@@ -231,7 +287,8 @@ namespace NetworkConditionSimulator
                     PacketsProcessed++;
                     BytesProcessed += readLen;
 
-                    if (ShouldInterrupt(addr))
+                    // Check interruption (time-driven state machine)
+                    if (ShouldInterrupt())
                     {
                         PacketsDropped++;
                         continue;
@@ -243,10 +300,12 @@ namespace NetworkConditionSimulator
                         continue;
                     }
 
+                    bool corrupted = false;
                     if (ShouldCorruptPacket())
                     {
                         CorruptPacket(buffer, readLen);
                         PacketsCorrupted++;
+                        corrupted = true;
                     }
 
                     int delay = CalculateDelay();
@@ -265,7 +324,8 @@ namespace NetworkConditionSimulator
                         });
                         PacketsDelayed++;
 
-                        if (_delayQueue.Count > _config.MaxQueueSize)
+                        // Enforce max queue size atomically
+                        while (_delayQueue.Count > _config.MaxQueueSize)
                         {
                             if (_delayQueue.TryDequeue(out _))
                                 PacketsDropped++;
@@ -300,64 +360,132 @@ namespace NetworkConditionSimulator
             }
         }
 
-        private bool ShouldInterrupt(WINDIVERT_ADDRESS addr)
+        // Time-driven interruption state machine (runs independently of packet flow)
+        private async Task UpdateInterruptStateAsync()
         {
-            var config = _config;
-            if (!config.InterruptConnection) return false;
-
-            var now = DateTime.UtcNow;
-            var elapsedSinceToggle = (now - _lastInterruptToggle).TotalMilliseconds;
-
-            if (!_isInterrupting)
+            while (!_cts.Token.IsCancellationRequested)
             {
-                if (elapsedSinceToggle >= config.InterruptIntervalMs)
-                {
-                    _isInterrupting = true;
-                    _lastInterruptToggle = now;
-                    Log($"[INTERRUPT] Connection BLOCKED for {config.InterruptDurationMs}ms");
-                }
-            }
-            else
-            {
-                if (elapsedSinceToggle >= config.InterruptDurationMs)
+                var config = _config;
+                if (!config.InterruptConnection)
                 {
                     _isInterrupting = false;
-                    _lastInterruptToggle = now;
-                    Log($"[INTERRUPT] Connection RESTORED");
+                    await Task.Delay(100);
+                    continue;
                 }
-            }
 
-            return _isInterrupting;
+                var now = DateTime.UtcNow;
+
+                if (!_interruptInitialized)
+                {
+                    _interruptInitialized = true;
+                    _nextInterruptWindowStart = now.AddMilliseconds(config.InterruptIntervalMs);
+                    _isInterrupting = false;
+                }
+
+                if (!_isInterrupting)
+                {
+                    if (now >= _nextInterruptWindowStart)
+                    {
+                        _isInterrupting = true;
+                        _interruptWindowEnd = now.AddMilliseconds(config.InterruptDurationMs);
+                        Log($"[INTERRUPT] Connection BLOCKED for {config.InterruptDurationMs}ms");
+                    }
+                }
+                else
+                {
+                    if (now >= _interruptWindowEnd)
+                    {
+                        _isInterrupting = false;
+                        _nextInterruptWindowStart = now.AddMilliseconds(config.InterruptIntervalMs);
+                        Log($"[INTERRUPT] Connection RESTORED");
+                    }
+                }
+
+                await Task.Delay(10); // Check every 10ms
+            }
+        }
+
+        private bool ShouldInterrupt()
+        {
+            return _config.InterruptConnection && _isInterrupting;
         }
 
         private bool ShouldDropPacket()
         {
             var config = _config;
             if (config.PacketLossPercent <= 0) return false;
-            return _random.NextDouble() * 100 < config.PacketLossPercent;
+
+            lock (_randomLock)
+            {
+                return _random.NextDouble() * 100 < config.PacketLossPercent;
+            }
         }
 
         private bool ShouldCorruptPacket()
         {
             var config = _config;
             if (config.CorruptionPercent <= 0) return false;
-            return _random.NextDouble() * 100 < config.CorruptionPercent;
+
+            lock (_randomLock)
+            {
+                return _random.NextDouble() * 100 < config.CorruptionPercent;
+            }
         }
 
         private void CorruptPacket(IntPtr buffer, uint length)
         {
-            int headerOffset = EstimateHeaderOffset(buffer, length);
-            if (headerOffset < length - 1)
+            // Parse IP header to find payload offset (corrupt only payload, not headers)
+            int payloadOffset = GetPayloadOffset(buffer, length);
+            if (payloadOffset >= 0 && payloadOffset < length - 1)
             {
-                int corruptPos = headerOffset + _random.Next(0, (int)length - headerOffset);
-                byte value = Marshal.ReadByte(buffer, corruptPos);
-                Marshal.WriteByte(buffer, corruptPos, (byte)(value ^ (1 << _random.Next(0, 8))));
+                lock (_randomLock)
+                {
+                    int corruptPos = payloadOffset + _random.Next(0, (int)length - payloadOffset);
+                    byte value = Marshal.ReadByte(buffer, corruptPos);
+                    // Flip a random bit
+                    Marshal.WriteByte(buffer, corruptPos, (byte)(value ^ (1 << _random.Next(0, 8))));
+                }
             }
         }
 
-        private int EstimateHeaderOffset(IntPtr buffer, uint length)
+        private int GetPayloadOffset(IntPtr buffer, uint length)
         {
-            return Math.Min(54, (int)length / 2);
+            if (length < 20) return -1; // Too small for IP header
+
+            // Read IP version and IHL (first byte)
+            byte versionAndIhl = Marshal.ReadByte(buffer, 0);
+            byte ihl = (byte)(versionAndIhl & 0x0F); // Lower 4 bits = IHL in 32-bit words
+            int ipHeaderLen = ihl * 4;
+
+            if (ipHeaderLen < 20 || ipHeaderLen > length) return -1;
+
+            // Read protocol (offset 9 in IP header)
+            byte protocol = Marshal.ReadByte(buffer, 9);
+
+            int transportHeaderLen = 0;
+            if (protocol == 6) // TCP
+            {
+                if (length < ipHeaderLen + 4) return -1;
+                // TCP data offset is at offset 12 in TCP header (high 4 bits)
+                byte tcpOffsetAndFlags = Marshal.ReadByte(buffer, ipHeaderLen + 12);
+                byte tcpDataOffset = (byte)(tcpOffsetAndFlags >> 4);
+                transportHeaderLen = tcpDataOffset * 4;
+                if (transportHeaderLen < 20) transportHeaderLen = 20;
+            }
+            else if (protocol == 17) // UDP
+            {
+                transportHeaderLen = 8;
+            }
+            else
+            {
+                // Other protocols (ICMP, etc.) - don't corrupt
+                return -1;
+            }
+
+            int totalHeaderLen = ipHeaderLen + transportHeaderLen;
+            if (totalHeaderLen >= length) return -1;
+
+            return totalHeaderLen;
         }
 
         private int CalculateDelay()
@@ -370,11 +498,26 @@ namespace NetworkConditionSimulator
 
             if (config.JitterMs > 0)
             {
-                jitter = _random.Next(-config.JitterMs, config.JitterMs + 1);
+                lock (_randomLock)
+                {
+                    jitter = _random.Next(-config.JitterMs, config.JitterMs + 1);
+                }
             }
 
             int totalDelay = baseDelay + jitter;
             return Math.Max(0, totalDelay);
+        }
+
+        private void SendPacket(IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
+        {
+            WinDivertHelperCalcChecksums(buffer, length, ref addr, 0);
+
+            uint writeLen = 0;
+            bool success = WinDivertSend(_handle, buffer, length, ref addr, out writeLen);
+            if (!success)
+            {
+                PacketsSentFailed++;
+            }
         }
 
         private void SendPacket(byte[] buffer, uint length, ref WINDIVERT_ADDRESS addr)
@@ -387,20 +530,16 @@ namespace NetworkConditionSimulator
                 WinDivertHelperCalcChecksums(unmanagedBuffer, length, ref addr, 0);
 
                 uint writeLen = 0;
-                WinDivertSend(_handle, unmanagedBuffer, length, ref addr, out writeLen);
+                bool success = WinDivertSend(_handle, unmanagedBuffer, length, ref addr, out writeLen);
+                if (!success)
+                {
+                    PacketsSentFailed++;
+                }
             }
             finally
             {
                 Marshal.FreeHGlobal(unmanagedBuffer);
             }
-        }
-
-        private void SendPacket(IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
-        {
-            WinDivertHelperCalcChecksums(buffer, length, ref addr, 0);
-
-            uint writeLen = 0;
-            WinDivertSend(_handle, buffer, length, ref addr, out writeLen);
         }
 
         #endregion
@@ -435,8 +574,8 @@ namespace NetworkConditionSimulator
 
             try
             {
-                _processingTask.Wait(1000);
-                _releaseTask.Wait(1000);
+                // Wait longer for tasks to complete on heavy load
+                Task.WaitAll(_processingTask, _releaseTask, _interruptTask, TimeSpan.FromSeconds(5));
             }
             catch { }
         }
@@ -452,30 +591,11 @@ namespace NetworkConditionSimulator
         public static List<int> DetectGamePorts(string processName = "ROB RUN")
         {
             var ports = new HashSet<int>();
-            var debugLog = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "NetworkSimulator_Debug.log");
-
-            void LogDebug(string msg)
-            {
-                try { System.IO.File.AppendAllText(debugLog, $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n"); } catch { }
-            }
 
             try
             {
-                LogDebug($"DetectGamePorts called, looking for: '{processName}'");
-
                 // GetProcessesByName doesn't work with spaces, so use GetProcesses() + filter
                 var allProcesses = Process.GetProcesses();
-
-                // DEBUG: Log all processes with "rob" or "run" in name
-                var debugProcesses = allProcesses.Where(p =>
-                    (p.ProcessName != null && (p.ProcessName.Contains("rob", StringComparison.OrdinalIgnoreCase) || p.ProcessName.Contains("run", StringComparison.OrdinalIgnoreCase))) ||
-                    (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB", StringComparison.OrdinalIgnoreCase))
-                ).ToArray();
-
-                foreach (var dp in debugProcesses)
-                {
-                    LogDebug($"Process: Name='{dp.ProcessName}', Id={dp.Id}, Title='{dp.MainWindowTitle}'");
-                }
 
                 var processes = allProcesses.Where(p =>
                 {
@@ -490,16 +610,9 @@ namespace NetworkConditionSimulator
                            (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase));
                 }).ToArray();
 
-                LogDebug($"Matched processes: {processes.Length}");
-                foreach (var mp in processes)
-                {
-                    LogDebug($"MATCHED: Name='{mp.ProcessName}', Id={mp.Id}");
-                }
-
                 if (processes.Length > 0)
                 {
                     int pid = processes[0].Id;
-                    LogDebug($"Running netstat for PID {pid}");
 
                     var psi = new ProcessStartInfo
                     {
@@ -514,18 +627,12 @@ namespace NetworkConditionSimulator
                     string output = proc.StandardOutput.ReadToEnd();
                     proc.WaitForExit();
 
-                    LogDebug($"netstat output length: {output.Length} chars");
-                    // Log first 2000 chars of netstat for debugging
-                    if (output.Length > 0)
-                        LogDebug($"netstat sample: {output.Substring(0, Math.Min(2000, output.Length))}");
-
                     foreach (var line in output.Split('\n'))
                     {
                         var trimmed = line.TrimEnd();
                         // Match PID at end of line (after whitespace)
                         if (trimmed.EndsWith($" {pid}") || trimmed.EndsWith($"\t{pid}") || trimmed == pid.ToString())
                         {
-                            LogDebug($"netstat match: {trimmed}");
                             var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                             // netstat -ano format: Proto LocalAddr ForeignAddr State PID
                             // parts[0]=Proto, parts[1]=LocalAddr, parts[2]=ForeignAddr, parts[3]=State, parts[4]=PID
@@ -538,21 +645,15 @@ namespace NetworkConditionSimulator
                                     var colonIdx = addr.LastIndexOf(':');
                                     if (colonIdx > 0 && int.TryParse(addr.Substring(colonIdx + 1), out int port))
                                     {
-                                        LogDebug($"Found port: {port} (from {addr})");
                                         ports.Add(port);
                                     }
                                 }
                             }
                         }
                     }
-
-                    LogDebug($"Total ports found: {ports.Count}");
                 }
             }
-            catch (Exception ex)
-            {
-                LogDebug($"Exception: {ex.Message}");
-            }
+            catch { }
 
             return ports.ToList();
         }
