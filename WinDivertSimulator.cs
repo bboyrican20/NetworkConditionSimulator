@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -728,6 +727,7 @@ namespace NetworkConditionSimulator
         private class DelayedPacketComparer : IComparer<DelayedPacket>
         {
             public static readonly DelayedPacketComparer Instance = new();
+            private int _tieBreaker = 0;
 
             public int Compare(DelayedPacket? x, DelayedPacket? y)
             {
@@ -738,9 +738,8 @@ namespace NetworkConditionSimulator
                 int cmp = x.ReleaseTime.CompareTo(y.ReleaseTime);
                 if (cmp != 0) return cmp;
 
-                // Tie-breaker: use object reference hash to ensure uniqueness in SortedSet
-                return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(x).CompareTo(
-                    System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(y));
+                // Tie-breaker: use incrementing counter to ensure uniqueness in SortedSet
+                return Interlocked.Increment(ref _tieBreaker);
             }
         }
 
