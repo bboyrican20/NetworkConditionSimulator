@@ -34,7 +34,7 @@ jobs:
 
       - name: Verify WinDivert binaries exist
         run: |
-          if (Test-Path "WinDivert.dll" -and Test-Path "WinDivert64.sys") {
+          if ((Test-Path "WinDivert.dll") -and (Test-Path "WinDivert64.sys")) {
             Write-Host "WinDivert.dll: OK ($(Get-Item WinDivert.dll).Length bytes)" -ForegroundColor Green
             Write-Host "WinDivert64.sys: OK ($(Get-Item WinDivert64.sys).Length bytes)" -ForegroundColor Green
           } else {
