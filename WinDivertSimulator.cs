@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
@@ -18,13 +17,10 @@ namespace NetworkConditionSimulator
     /// </summary>
     public class WinDivertSimulator : IDisposable
     {
-        #region WinDivert P/Invoke — Verified against WinDivert 2.2.0 (windivert.h)
+        #region WinDivert P/Invoke
 
         private const string WINDIVERT_DLL = "WinDivert.dll";
 
-        /// <summary>
-        /// WinDivert layer. Matches WINDIVERT_LAYER enum from windivert.h
-        /// </summary>
         [Flags]
         private enum WinDivertLayer : uint
         {
@@ -35,9 +31,6 @@ namespace NetworkConditionSimulator
             Reflection = 4
         }
 
-        /// <summary>
-        /// WinDivert flags. Matches WINDIVERT_FLAG from windivert.h
-        /// </summary>
         [Flags]
         private enum WinDivertFlags : uint
         {
@@ -48,16 +41,6 @@ namespace NetworkConditionSimulator
             NoZeroChecksum = 8
         }
 
-        /// <summary>
-        /// WINDIVERT_ADDRESS — matches original working layout (WinDivert 2.2.0)
-        /// struct {
-        ///     WINDIVERT_LAYER Layer;
-        ///     UINT32 IfIdx;
-        ///     UINT32 SubIfIdx;
-        ///     UINT64 Timestamp;
-        ///     UINT32 Direction;  // 4 bytes for alignment compatibility
-        /// }
-        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         private struct WINDIVERT_ADDRESS
         {
@@ -68,9 +51,6 @@ namespace NetworkConditionSimulator
             public uint Direction; // 0=Outbound, 1=Inbound
         }
 
-        /// <summary>
-        /// WINDIVERT_DATA — exact layout from windivert.h
-        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         private struct WINDIVERT_DATA
         {
@@ -78,40 +58,22 @@ namespace NetworkConditionSimulator
             public uint Length;
         }
 
-        /// <summary>
-        /// Opens a WinDivert handle.
-        /// </summary>
         [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
         private static extern IntPtr WinDivertOpen(string filter, WinDivertLayer layer, short priority, WinDivertFlags flags);
 
-        /// <summary>
-        /// Closes a WinDivert handle.
-        /// </summary>
         [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertClose(IntPtr handle);
 
-        /// <summary>
-        /// Receives a packet.
-        /// </summary>
         [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertRecv(IntPtr handle, IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, out uint readLen);
 
-        /// <summary>
-        /// Sends a packet.
-        /// </summary>
         [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertSend(IntPtr handle, IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, out uint writeLen);
 
-        /// <summary>
-        /// Calculates checksums for a packet.
-        /// </summary>
         [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertHelperCalcChecksums(IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, uint flags);
 
-        /// <summary>
-        /// Gets error string from WinDivert error code.
-        /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr WinDivertGetErrorString(int error);
 
         #endregion
@@ -137,16 +99,11 @@ namespace NetworkConditionSimulator
 
         private readonly SimulatorConfig _config;
         private IntPtr _handle = IntPtr.Zero;
-        private readonly ReaderWriterLockSlim _handleLock = new(LockRecursionPolicy.NoRecursion);
-        private CancellationTokenSource? _cts;
-        private Task? _processingTask;
-        private Task? _releaseTask;
-        private Task? _interruptTask;
-
-        // Delayed packet queue — priority queue by ReleaseTime (min-heap via SortedSet)
-        private readonly SortedSet<DelayedPacket> _delayQueue = new(DelayedPacketComparer.Instance);
-        private readonly object _queueLock = new();
-
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _processingTask;
+        private readonly Task _releaseTask;
+        private readonly Task _interruptTask;
+        private readonly ConcurrentQueue<DelayedPacket> _delayQueue = new();
         private readonly object _randomLock = new();
         private readonly Random _random = new();
 
@@ -164,34 +121,21 @@ namespace NetworkConditionSimulator
         public long PacketsSentFailed { get; private set; }
         public long BytesProcessed { get; private set; }
 
-        public bool IsRunning
-        {
-            get
-            {
-                _handleLock.EnterReadLock();
-                try { return _handle != IntPtr.Zero; }
-                finally { _handleLock.ExitReadLock(); }
-            }
-        }
-
-        public int QueueSize
-        {
-            get
-            {
-                lock (_queueLock) { return _delayQueue.Count; }
-            }
-        }
+        public bool IsRunning => _handle != IntPtr.Zero;
+        public int QueueSize => _delayQueue.Count;
 
         public event Action<string>? OnLog;
 
         #endregion
 
-        #region Constructor — Does NOT start processing tasks
+        #region Constructor
 
         public WinDivertSimulator(SimulatorConfig? config = null)
         {
             _config = config ?? new SimulatorConfig();
-            // Tasks are created lazily in Start()
+            _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
+            _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
+            _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
         }
 
         #endregion
@@ -200,110 +144,51 @@ namespace NetworkConditionSimulator
 
         public bool Start()
         {
-            _handleLock.EnterWriteLock();
+            if (_handle != IntPtr.Zero) return true;
+
             try
             {
-                if (_handle != IntPtr.Zero)
-                    return true; // Already running
+                _handle = WinDivertOpen(_config.Filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
 
-                // Create new CTS for this run (enables Start→Stop→Start)
-                _cts = new CancellationTokenSource();
-
-                try
+                if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
                 {
-                    IntPtr handle = WinDivertOpen(_config.Filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
-
-                    if (handle == IntPtr.Zero || handle == new IntPtr(-1))
-                    {
-                        int error = Marshal.GetLastWin32Error();
-                        var errorMsg = GetErrorString(error);
-                        Log($"Failed to open WinDivert: {errorMsg} (Error {error})");
-                        Log($"Filter: {_config.Filter}");
-                        Log("Ensure WinDivert64.sys is installed and running as Administrator");
-                        return false;
-                    }
-
-                    _handle = handle;
-
-                    // Reset interrupt state machine on new start
-                    _interruptInitialized = false;
-                    _isInterrupting = false;
-                    _interruptWindowEnd = DateTime.MinValue;
-                    _nextInterruptWindowStart = DateTime.MinValue;
-
-                    // Start processing tasks NOW that handle is valid
-                    _processingTask = Task.Run(() => ProcessPacketsAsync(_cts.Token), _cts.Token);
-                    _releaseTask = Task.Run(() => ReleasePacketsAsync(_cts.Token), _cts.Token);
-                    _interruptTask = Task.Run(() => UpdateInterruptStateAsync(_cts.Token), _cts.Token);
-
-                    Log($"WinDivert started with filter: {_config.Filter}");
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    Log($"Exception starting WinDivert: {ex.Message}");
+                    int error = Marshal.GetLastWin32Error();
+                    var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
+                    Log($"Failed to open WinDivert: {errorMsg} (Error {error})");
+                    Log($"Filter: {_config.Filter}");
+                    Log("Ensure WinDivert64.sys is installed and running as Administrator");
                     _handle = IntPtr.Zero;
-                    _cts?.Dispose();
-                    _cts = null;
                     return false;
                 }
+
+                // Reset interrupt state machine on new start
+                _interruptInitialized = false;
+                _isInterrupting = false;
+                _interruptWindowEnd = DateTime.MinValue;
+                _nextInterruptWindowStart = DateTime.MinValue;
+
+                Log($"WinDivert started with filter: {_config.Filter}");
+                return true;
             }
-            finally
+            catch (Exception ex)
             {
-                _handleLock.ExitWriteLock();
+                Log($"Exception starting WinDivert: {ex.Message}");
+                return false;
             }
         }
 
         public void Stop()
         {
-            // Signal cancellation
-            CancellationTokenSource? ctsToCancel = null;
-            _handleLock.EnterWriteLock();
-            try
-            {
-                ctsToCancel = _cts;
-                _cts = null; // Prevent new operations from using it
+            _cts.Cancel();
 
-                if (_handle != IntPtr.Zero)
-                {
-                    WinDivertClose(_handle);
-                    _handle = IntPtr.Zero;
-                }
-            }
-            finally
+            if (_handle != IntPtr.Zero)
             {
-                _handleLock.ExitWriteLock();
+                WinDivertClose(_handle);
+                _handle = IntPtr.Zero;
             }
-
-            // Cancel and wait for tasks to finish
-            ctsToCancel?.Cancel();
 
             // Drain delay queue
-            lock (_queueLock)
-            {
-                _delayQueue.Clear();
-            }
-
-            // Wait for tasks with timeout
-            var tasks = new List<Task>();
-            if (_processingTask != null) tasks.Add(_processingTask);
-            if (_releaseTask != null) tasks.Add(_releaseTask);
-            if (_interruptTask != null) tasks.Add(_interruptTask);
-
-            if (tasks.Count > 0)
-            {
-                try
-                {
-                    Task.WaitAll(tasks.ToArray(), TimeSpan.FromSeconds(5));
-                }
-                catch { }
-            }
-
-            _processingTask = null;
-            _releaseTask = null;
-            _interruptTask = null;
-
-            ctsToCancel?.Dispose();
+            while (_delayQueue.TryDequeue(out _)) { }
 
             Log("WinDivert stopped");
         }
@@ -331,11 +216,7 @@ namespace NetworkConditionSimulator
             }
 
             // If running, need to reopen handle with new filter
-            _handleLock.EnterReadLock();
-            bool wasRunning = _handle != IntPtr.Zero;
-            _handleLock.ExitReadLock();
-
-            if (wasRunning)
+            if (_handle != IntPtr.Zero)
             {
                 RestartWithNewFilter(filter);
             }
@@ -343,17 +224,41 @@ namespace NetworkConditionSimulator
 
         private void RestartWithNewFilter(string filter)
         {
-            // Stop current handle (but keep tasks alive if possible — simpler: full restart)
-            Stop();
-            // Start will use the updated filter from _config
-            Start();
+            try
+            {
+                Log($"Restarting WinDivert with new filter: {filter}");
+
+                // Close current handle
+                WinDivertClose(_handle);
+                _handle = IntPtr.Zero;
+
+                // Drain queue
+                while (_delayQueue.TryDequeue(out _)) { }
+
+                // Open with new filter
+                _handle = WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
+
+                if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
+                    Log($"Failed to reopen WinDivert with new filter: {errorMsg} (Error {error})");
+                    return;
+                }
+
+                Log($"WinDivert reopened with filter: {filter}");
+            }
+            catch (Exception ex)
+            {
+                Log($"Exception restarting WinDivert: {ex.Message}");
+            }
         }
 
         #endregion
 
         #region Packet Processing
 
-        private async Task ProcessPacketsAsync(CancellationToken token)
+        private async Task ProcessPacketsAsync()
         {
             const int bufferSize = 65535;
             var buffer = Marshal.AllocHGlobal(bufferSize);
@@ -361,21 +266,10 @@ namespace NetworkConditionSimulator
 
             try
             {
-                while (!token.IsCancellationRequested)
+                while (!_cts.Token.IsCancellationRequested && _handle != IntPtr.Zero)
                 {
-                    IntPtr currentHandle;
-                    _handleLock.EnterReadLock();
-                    try { currentHandle = _handle; }
-                    finally { _handleLock.ExitReadLock(); }
-
-                    if (currentHandle == IntPtr.Zero)
-                    {
-                        await Task.Delay(10, token);
-                        continue;
-                    }
-
                     uint readLen = 0;
-                    bool result = WinDivertRecv(currentHandle, buffer, (uint)bufferSize, ref addr, out readLen);
+                    bool result = WinDivertRecv(_handle, buffer, (uint)bufferSize, ref addr, out readLen);
 
                     if (!result)
                     {
@@ -384,40 +278,32 @@ namespace NetworkConditionSimulator
                         {
                             Log($"WinDivertRecv error: {error}");
                         }
-                        await Task.Delay(1, token);
+                        await Task.Delay(1);
                         continue;
                     }
 
                     if (readLen == 0) continue;
 
-                    // Validate packet length before any parsing
-                    if (readLen < 20) // Minimum IP header
-                    {
-                        // Too small, just forward
-                        SendPacket(currentHandle, buffer, readLen, ref addr);
-                        continue;
-                    }
-
-                    Interlocked.Increment(ref PacketsProcessed);
-                    Interlocked.Add(ref BytesProcessed, readLen);
+                    PacketsProcessed++;
+                    BytesProcessed += readLen;
 
                     // Check interruption (time-driven state machine)
                     if (ShouldInterrupt())
                     {
-                        Interlocked.Increment(ref PacketsDropped);
+                        PacketsDropped++;
                         continue;
                     }
 
                     if (ShouldDropPacket())
                     {
-                        Interlocked.Increment(ref PacketsDropped);
+                        PacketsDropped++;
                         continue;
                     }
 
                     if (ShouldCorruptPacket())
                     {
                         CorruptPacket(buffer, readLen);
-                        Interlocked.Increment(ref PacketsCorrupted);
+                        PacketsCorrupted++;
                     }
 
                     int delay = CalculateDelay();
@@ -427,36 +313,26 @@ namespace NetworkConditionSimulator
                         Marshal.Copy(buffer, packetCopy, 0, (int)readLen);
 
                         var releaseTime = DateTime.UtcNow.AddMilliseconds(delay);
-                        var delayedPacket = new DelayedPacket
+                        _delayQueue.Enqueue(new DelayedPacket
                         {
                             Buffer = packetCopy,
-                            Length = readLen,
+                            Length = (uint)readLen,
                             Address = addr,
                             ReleaseTime = releaseTime
-                        };
+                        });
+                        PacketsDelayed++;
 
-                        lock (_queueLock)
+                        // Enforce max queue size atomically
+                        while (_delayQueue.Count > _config.MaxQueueSize)
                         {
-                            _delayQueue.Add(delayedPacket);
-
-                            // Enforce max queue size atomically (remove oldest by release time)
-                            while (_delayQueue.Count > _config.MaxQueueSize)
-                            {
-                                _delayQueue.Remove(_delayQueue.Min);
-                                Interlocked.Increment(ref PacketsDropped);
-                            }
+                            if (_delayQueue.TryDequeue(out _))
+                                PacketsDropped++;
                         }
-                        Interlocked.Increment(ref PacketsDelayed);
                         continue;
                     }
 
-                    SendPacket(currentHandle, buffer, readLen, ref addr);
+                    SendPacket(buffer, readLen, ref addr);
                 }
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                Log($"ProcessPacketsAsync exception: {ex.Message}");
             }
             finally
             {
@@ -464,62 +340,34 @@ namespace NetworkConditionSimulator
             }
         }
 
-        private async Task ReleasePacketsAsync(CancellationToken token)
+        private async Task ReleasePacketsAsync()
         {
-            while (!token.IsCancellationRequested)
+            while (!_cts.Token.IsCancellationRequested)
             {
                 var now = DateTime.UtcNow;
-                DelayedPacket? packetToSend = null;
 
-                lock (_queueLock)
+                while (_delayQueue.TryPeek(out var packet) && packet.ReleaseTime <= now)
                 {
-                    if (_delayQueue.Count > 0 && _delayQueue.Min.ReleaseTime <= now)
+                    if (_delayQueue.TryDequeue(out packet))
                     {
-                        packetToSend = _delayQueue.Min;
-                        _delayQueue.Remove(_delayQueue.Min);
+                        SendPacket(packet.Buffer, packet.Length, ref packet.Address);
                     }
                 }
 
-                if (packetToSend != null)
-                {
-                    IntPtr currentHandle;
-                    _handleLock.EnterReadLock();
-                    try { currentHandle = _handle; }
-                    finally { _handleLock.ExitReadLock(); }
-
-                    if (currentHandle != IntPtr.Zero)
-                    {
-                        SendPacket(currentHandle, packetToSend.Buffer, packetToSend.Length, ref packetToSend.Address);
-                    }
-                    // If handle is gone, packet is silently dropped (simulator stopping)
-                }
-                else
-                {
-                    await Task.Delay(1, token);
-                }
+                await Task.Delay(1);
             }
         }
 
         // Time-driven interruption state machine (runs independently of packet flow)
-        private async Task UpdateInterruptStateAsync(CancellationToken token)
+        private async Task UpdateInterruptStateAsync()
         {
-            while (!token.IsCancellationRequested)
+            while (!_cts.Token.IsCancellationRequested)
             {
-                SimulatorConfig config;
-                lock (_config)
-                {
-                    config = new SimulatorConfig
-                    {
-                        InterruptConnection = _config.InterruptConnection,
-                        InterruptIntervalMs = _config.InterruptIntervalMs,
-                        InterruptDurationMs = _config.InterruptDurationMs
-                    };
-                }
-
+                var config = _config;
                 if (!config.InterruptConnection)
                 {
                     _isInterrupting = false;
-                    await Task.Delay(100, token);
+                    await Task.Delay(100);
                     continue;
                 }
 
@@ -551,41 +399,34 @@ namespace NetworkConditionSimulator
                     }
                 }
 
-                await Task.Delay(10, token); // Check every 10ms
+                await Task.Delay(10); // Check every 10ms
             }
         }
 
         private bool ShouldInterrupt()
         {
-            SimulatorConfig config;
-            lock (_config)
-            {
-                config = new SimulatorConfig { InterruptConnection = _config.InterruptConnection };
-            }
-            return config.InterruptConnection && _isInterrupting;
+            return _config.InterruptConnection && _isInterrupting;
         }
 
         private bool ShouldDropPacket()
         {
-            double lossPercent;
-            lock (_config) { lossPercent = _config.PacketLossPercent; }
-            if (lossPercent <= 0) return false;
+            var config = _config;
+            if (config.PacketLossPercent <= 0) return false;
 
             lock (_randomLock)
             {
-                return _random.NextDouble() * 100 < lossPercent;
+                return _random.NextDouble() * 100 < config.PacketLossPercent;
             }
         }
 
         private bool ShouldCorruptPacket()
         {
-            double corruptPercent;
-            lock (_config) { corruptPercent = _config.CorruptionPercent; }
-            if (corruptPercent <= 0) return false;
+            var config = _config;
+            if (config.CorruptionPercent <= 0) return false;
 
             lock (_randomLock)
             {
-                return _random.NextDouble() * 100 < corruptPercent;
+                return _random.NextDouble() * 100 < config.CorruptionPercent;
             }
         }
 
@@ -597,8 +438,7 @@ namespace NetworkConditionSimulator
             {
                 lock (_randomLock)
                 {
-                    int maxPos = (int)length - 1;
-                    int corruptPos = payloadOffset + _random.Next(0, maxPos - payloadOffset + 1);
+                    int corruptPos = payloadOffset + _random.Next(0, (int)length - payloadOffset);
                     byte value = Marshal.ReadByte(buffer, corruptPos);
                     // Flip a random bit
                     Marshal.WriteByte(buffer, corruptPos, (byte)(value ^ (1 << _random.Next(0, 8))));
@@ -618,25 +458,21 @@ namespace NetworkConditionSimulator
             if (ipHeaderLen < 20 || ipHeaderLen > length) return -1;
 
             // Read protocol (offset 9 in IP header)
-            if (length < ipHeaderLen + 1) return -1;
             byte protocol = Marshal.ReadByte(buffer, 9);
 
             int transportHeaderLen = 0;
             if (protocol == 6) // TCP
             {
-                if (length < ipHeaderLen + 20) return -1; // Minimum TCP header
+                if (length < ipHeaderLen + 4) return -1;
                 // TCP data offset is at offset 12 in TCP header (high 4 bits)
-                if (length < ipHeaderLen + 13) return -1;
                 byte tcpOffsetAndFlags = Marshal.ReadByte(buffer, ipHeaderLen + 12);
                 byte tcpDataOffset = (byte)(tcpOffsetAndFlags >> 4);
                 transportHeaderLen = tcpDataOffset * 4;
                 if (transportHeaderLen < 20) transportHeaderLen = 20;
-                if (ipHeaderLen + transportHeaderLen > length) return -1;
             }
             else if (protocol == 17) // UDP
             {
                 transportHeaderLen = 8;
-                if (ipHeaderLen + transportHeaderLen > length) return -1;
             }
             else
             {
@@ -652,42 +488,37 @@ namespace NetworkConditionSimulator
 
         private int CalculateDelay()
         {
-            int latency, jitter;
-            lock (_config)
-            {
-                latency = _config.LatencyMs;
-                jitter = _config.JitterMs;
-            }
-            if (latency <= 0) return 0;
+            var config = _config;
+            if (config.LatencyMs <= 0) return 0;
 
-            int baseDelay = latency;
-            int jitterVal = 0;
+            int baseDelay = config.LatencyMs;
+            int jitter = 0;
 
-            if (jitter > 0)
+            if (config.JitterMs > 0)
             {
                 lock (_randomLock)
                 {
-                    jitterVal = _random.Next(-jitter, jitter + 1);
+                    jitter = _random.Next(-config.JitterMs, config.JitterMs + 1);
                 }
             }
 
-            int totalDelay = baseDelay + jitterVal;
+            int totalDelay = baseDelay + jitter;
             return Math.Max(0, totalDelay);
         }
 
-        private void SendPacket(IntPtr handle, IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
+        private void SendPacket(IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
             WinDivertHelperCalcChecksums(buffer, length, ref addr, 0);
 
             uint writeLen = 0;
-            bool success = WinDivertSend(handle, buffer, length, ref addr, out writeLen);
+            bool success = WinDivertSend(_handle, buffer, length, ref addr, out writeLen);
             if (!success)
             {
-                Interlocked.Increment(ref PacketsSentFailed);
+                PacketsSentFailed++;
             }
         }
 
-        private void SendPacket(IntPtr handle, byte[] buffer, uint length, ref WINDIVERT_ADDRESS addr)
+        private void SendPacket(byte[] buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
             IntPtr unmanagedBuffer = Marshal.AllocHGlobal((int)length);
             try
@@ -697,10 +528,10 @@ namespace NetworkConditionSimulator
                 WinDivertHelperCalcChecksums(unmanagedBuffer, length, ref addr, 0);
 
                 uint writeLen = 0;
-                bool success = WinDivertSend(handle, unmanagedBuffer, length, ref addr, out writeLen);
+                bool success = WinDivertSend(_handle, unmanagedBuffer, length, ref addr, out writeLen);
                 if (!success)
                 {
-                    Interlocked.Increment(ref PacketsSentFailed);
+                    PacketsSentFailed++;
                 }
             }
             finally
@@ -721,44 +552,13 @@ namespace NetworkConditionSimulator
             public DateTime ReleaseTime;
         }
 
-        private class DelayedPacketComparer : IComparer<DelayedPacket>
-        {
-            public static readonly DelayedPacketComparer Instance = new();
-            private int _tieBreaker = 0;
-
-            public int Compare(DelayedPacket? x, DelayedPacket? y)
-            {
-                if (x == null && y == null) return 0;
-                if (x == null) return -1;
-                if (y == null) return 1;
-
-                int cmp = x.ReleaseTime.CompareTo(y.ReleaseTime);
-                if (cmp != 0) return cmp;
-
-                // Tie-breaker: use incrementing counter to ensure uniqueness in SortedSet
-                return Interlocked.Increment(ref _tieBreaker);
-            }
-        }
-
         #endregion
 
-        #region Logging & Error Handling
+        #region Logging
 
         private void Log(string message)
         {
             OnLog?.Invoke($"[{DateTime.Now:HH:mm:ss.fff}] {message}");
-        }
-
-        private string GetErrorString(int errorCode)
-        {
-            try
-            {
-                IntPtr ptr = WinDivertGetErrorString(errorCode);
-                if (ptr != IntPtr.Zero)
-                    return Marshal.PtrToStringAnsi(ptr) ?? $"Unknown error {errorCode}";
-            }
-            catch { }
-            return $"Error {errorCode}";
         }
 
         #endregion
@@ -768,7 +568,14 @@ namespace NetworkConditionSimulator
         public void Dispose()
         {
             Stop();
-            _handleLock.Dispose();
+            _cts.Dispose();
+
+            try
+            {
+                // Wait longer for tasks to complete on heavy load
+                Task.WaitAll(new[] { _processingTask, _releaseTask, _interruptTask }, TimeSpan.FromSeconds(5));
+            }
+            catch { }
         }
 
         #endregion
@@ -779,135 +586,74 @@ namespace NetworkConditionSimulator
     /// </summary>
     public static class GamePortDetector
     {
-        /// <summary>
-        /// Detects ports used by a specific process (simple API returning all ports).
-        /// </summary>
         public static List<int> DetectGamePorts(string processName = "ROB RUN")
         {
-            var result = DetectGamePortsDetailed(processName);
-            return result.AllPorts;
-        }
-
-        /// <summary>
-        /// Detects ports used by a specific process with detailed results.
-        /// </summary>
-        public static PortDetectionResult DetectGamePortsDetailed(string processName = "ROB RUN")
-        {
-            var result = new PortDetectionResult { ProcessName = processName };
+            var ports = new HashSet<int>();
 
             try
             {
+                // GetProcessesByName doesn't work with spaces, so use GetProcesses() + filter
                 var allProcesses = Process.GetProcesses();
-                var currentPid = Process.GetCurrentProcess().Id;
 
-                var candidates = allProcesses.Where(p =>
+                var processes = allProcesses.Where(p =>
                 {
-                    try
-                    {
-                        var pn = p.ProcessName?.Trim() ?? "";
-                        return p.Id != currentPid && // Exclude self
-                            (pn.Equals(processName.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                             pn.Equals("RobRun", StringComparison.OrdinalIgnoreCase) ||
-                             pn.Equals("ROB_RUN", StringComparison.OrdinalIgnoreCase) ||
-                             pn.Equals("rob_run", StringComparison.OrdinalIgnoreCase) ||
-                             pn.Equals("ROB-RUN", StringComparison.OrdinalIgnoreCase) ||
-                             pn.Equals("GameAssembly", StringComparison.OrdinalIgnoreCase) ||
-                             pn.Equals("UnityPlayer", StringComparison.OrdinalIgnoreCase) ||
-                             (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase)));
-                    }
-                    catch { return false; }
+                    var pn = p.ProcessName?.Trim() ?? "";
+                    return pn.Equals(processName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("RobRun", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("ROB_RUN", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("rob_run", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("ROB-RUN", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("GameAssembly", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("UnityPlayer", StringComparison.OrdinalIgnoreCase) ||
+                           (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase));
                 }).ToArray();
 
-                if (candidates.Length == 0)
+                if (processes.Length > 0)
                 {
-                    result.Status = PortDetectionStatus.NoProcessFound;
-                    return result;
-                }
+                    int pid = processes[0].Id;
 
-                if (candidates.Length > 1)
-                {
-                    result.Status = PortDetectionStatus.MultipleProcesses;
-                    result.MatchedProcesses = candidates.Select(p => new ProcessInfo
+                    var psi = new ProcessStartInfo
                     {
-                        ProcessId = p.Id,
-                        ProcessName = p.ProcessName,
-                        MainWindowTitle = p.MainWindowTitle
-                    }).ToList();
-                    // Still try to detect ports from the first one, but flag ambiguity
-                }
-                else
-                {
-                    result.Status = PortDetectionStatus.Success;
-                    result.MatchedProcesses = new List<ProcessInfo>
-                    {
-                        new ProcessInfo
-                        {
-                            ProcessId = candidates[0].Id,
-                            ProcessName = candidates[0].ProcessName,
-                            MainWindowTitle = candidates[0].MainWindowTitle
-                        }
+                        FileName = "netstat.exe",
+                        Arguments = "-ano",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        CreateNoWindow = true
                     };
-                }
 
-                // Use the first matched process for port detection
-                int pid = candidates[0].Id;
+                    using var proc = Process.Start(psi);
+                    string output = proc.StandardOutput.ReadToEnd();
+                    proc.WaitForExit();
 
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "netstat.exe",
-                    Arguments = "-ano",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true
-                };
-
-                using var proc = Process.Start(psi);
-                string output = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit();
-
-                var localPorts = new HashSet<int>();
-                var remotePorts = new HashSet<int>();
-
-                foreach (var line in output.Split('\n'))
-                {
-                    var trimmed = line.TrimEnd();
-                    // Match PID at end of line (after whitespace)
-                    if (trimmed.EndsWith($" {pid}") || trimmed.EndsWith($"\t{pid}") || trimmed == pid.ToString())
+                    foreach (var line in output.Split('\n'))
                     {
-                        var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                        // netstat -ano format: Proto LocalAddr ForeignAddr State PID
-                        // parts[0]=Proto, parts[1]=LocalAddr, parts[2]=ForeignAddr, parts[3]=State, parts[4]=PID
-                        if (parts.Length >= 3)
+                        var trimmed = line.TrimEnd();
+                        // Match PID at end of line (after whitespace)
+                        if (trimmed.EndsWith($" {pid}") || trimmed.EndsWith($"\t{pid}") || trimmed == pid.ToString())
                         {
-                            // Local address (index 1)
-                            var localAddr = parts[1];
-                            var colonIdx = localAddr.LastIndexOf(':');
-                            if (colonIdx > 0 && int.TryParse(localAddr.Substring(colonIdx + 1), out int localPort))
+                            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                            // netstat -ano format: Proto LocalAddr ForeignAddr State PID
+                            // parts[0]=Proto, parts[1]=LocalAddr, parts[2]=ForeignAddr, parts[3]=State, parts[4]=PID
+                            if (parts.Length >= 3)
                             {
-                                localPorts.Add(localPort);
-                            }
-
-                            // Foreign address (index 2)
-                            var foreignAddr = parts[2];
-                            colonIdx = foreignAddr.LastIndexOf(':');
-                            if (colonIdx > 0 && int.TryParse(foreignAddr.Substring(colonIdx + 1), out int remotePort))
-                            {
-                                remotePorts.Add(remotePort);
+                                // Check both local and foreign address for port
+                                for (int i = 1; i <= 2 && i < parts.Length; i++)
+                                {
+                                    var addr = parts[i];
+                                    var colonIdx = addr.LastIndexOf(':');
+                                    if (colonIdx > 0 && int.TryParse(addr.Substring(colonIdx + 1), out int port))
+                                    {
+                                        ports.Add(port);
+                                    }
+                                }
                             }
                         }
                     }
                 }
-
-                result.LocalPorts = localPorts.ToList();
-                result.RemotePorts = remotePorts.ToList();
             }
-            catch (Exception ex)
-            {
-                result.Status = PortDetectionStatus.Error;
-                result.ErrorMessage = ex.Message;
-            }
+            catch { }
 
-            return result;
+            return ports.ToList();
         }
 
         public static string BuildFilter(List<int> ports, bool includeInbound = true)
@@ -930,40 +676,5 @@ namespace NetworkConditionSimulator
 
             return outbound;
         }
-    }
-
-    /// <summary>
-    /// Result of port detection with detailed status.
-    /// </summary>
-    public class PortDetectionResult
-    {
-        public string ProcessName { get; set; } = "";
-        public PortDetectionStatus Status { get; set; }
-        public List<int> LocalPorts { get; set; } = new();
-        public List<int> RemotePorts { get; set; } = new();
-        public List<ProcessInfo> MatchedProcesses { get; set; } = new();
-        public string? ErrorMessage { get; set; }
-
-        public List<int> AllPorts => LocalPorts.Union(RemotePorts).ToList();
-
-        public override string ToString()
-        {
-            return $"Status: {Status}, LocalPorts: [{string.Join(",", LocalPorts)}], RemotePorts: [{string.Join(",", RemotePorts)}]";
-        }
-    }
-
-    public enum PortDetectionStatus
-    {
-        Success,
-        NoProcessFound,
-        MultipleProcesses,
-        Error
-    }
-
-    public class ProcessInfo
-    {
-        public int ProcessId { get; set; }
-        public string ProcessName { get; set; } = "";
-        public string? MainWindowTitle { get; set; }
     }
 }
