@@ -521,18 +521,26 @@ namespace NetworkConditionSimulator
 
                     foreach (var line in output.Split('\n'))
                     {
-                        if (line.Contains($"  {pid}  ") || line.EndsWith($" {pid}"))
+                        var trimmed = line.TrimEnd();
+                        // Match PID at end of line (after whitespace)
+                        if (trimmed.EndsWith($" {pid}") || trimmed.EndsWith($"\t{pid}") || trimmed == pid.ToString())
                         {
-                            LogDebug($"netstat match: {line.Trim()}");
-                            var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                            LogDebug($"netstat match: {trimmed}");
+                            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                            // netstat -ano format: Proto LocalAddr ForeignAddr State PID
+                            // parts[0]=Proto, parts[1]=LocalAddr, parts[2]=ForeignAddr, parts[3]=State, parts[4]=PID
                             if (parts.Length >= 3)
                             {
-                                var localAddr = parts[1];
-                                var colonIdx = localAddr.LastIndexOf(':');
-                                if (colonIdx > 0 && int.TryParse(localAddr.Substring(colonIdx + 1), out int port))
+                                // Check both local and foreign address for port
+                                for (int i = 1; i <= 2 && i < parts.Length; i++)
                                 {
-                                    LogDebug($"Found port: {port}");
-                                    ports.Add(port);
+                                    var addr = parts[i];
+                                    var colonIdx = addr.LastIndexOf(':');
+                                    if (colonIdx > 0 && int.TryParse(addr.Substring(colonIdx + 1), out int port))
+                                    {
+                                        LogDebug($"Found port: {port} (from {addr})");
+                                        ports.Add(port);
+                                    }
                                 }
                             }
                         }
