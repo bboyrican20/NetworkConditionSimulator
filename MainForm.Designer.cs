@@ -42,12 +42,23 @@ namespace NetworkConditionSimulator
             this.chkUseWinDivert = new System.Windows.Forms.CheckBox();
             this.txtFilter = new System.Windows.Forms.TextBox();
             this.lblFilter = new System.Windows.Forms.Label();
+            this.grpLocalSimulation = new System.Windows.Forms.GroupBox();
+            this.lblLocalSimInfo = new System.Windows.Forms.Label();
+            this.lblLocalSimPort = new System.Windows.Forms.Label();
+            this.numLocalSimPort = new System.Windows.Forms.NumericUpDown();
+            this.chkRejectExternal = new System.Windows.Forms.CheckBox();
+            this.grpFirewallOptions = new System.Windows.Forms.GroupBox();
+            this.lblFirewallInfo = new System.Windows.Forms.Label();
             this.grpControls = new System.Windows.Forms.GroupBox();
+            this.btnExportDiagnostics = new System.Windows.Forms.Button();
             this.btnEmergencyRestore = new System.Windows.Forms.Button();
             this.btnStop = new System.Windows.Forms.Button();
             this.btnStart = new System.Windows.Forms.Button();
             this.lblSimulationStatus = new System.Windows.Forms.Label();
             this.lblStatusLabel = new System.Windows.Forms.Label();
+            this.lblBackendStatus = new System.Windows.Forms.Label();
+            this.lblAdminStatus = new System.Windows.Forms.Label();
+            this.lblDriverStatus = new System.Windows.Forms.Label();
             this.grpMonitoring = new System.Windows.Forms.GroupBox();
             this.lblQueueSize = new System.Windows.Forms.Label();
             this.lblBytesProcessed = new System.Windows.Forms.Label();
@@ -58,11 +69,17 @@ namespace NetworkConditionSimulator
             this.lblDownloadRate = new System.Windows.Forms.Label();
             this.lblUploadRate = new System.Windows.Forms.Label();
             this.lblConnectionStatus = new System.Windows.Forms.Label();
+            this.grpResourceUsage = new System.Windows.Forms.GroupBox();
+            this.lblMemoryUsage = new System.Windows.Forms.Label();
+            this.lblThreadCount = new System.Windows.Forms.Label();
+            this.lblHandleCount = new System.Windows.Forms.Label();
             this.tabLog = new System.Windows.Forms.TabPage();
             this.txtLog = new System.Windows.Forms.RichTextBox();
             this.tabInfo = new System.Windows.Forms.TabPage();
             this.txtInfo = new System.Windows.Forms.TextBox();
             this.toolTip = new System.Windows.Forms.ToolTip(this.components);
+            this.cboBackend = new System.Windows.Forms.ComboBox();
+            this.lblBackend = new System.Windows.Forms.Label();
             this.tabControl.SuspendLayout();
             this.tabMain.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.splitContainerMain)).BeginInit();
@@ -78,8 +95,12 @@ namespace NetworkConditionSimulator
             ((System.ComponentModel.ISupportInitialize)(this.numJitter)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.numLatency)).BeginInit();
             this.grpWinDivertOptions.SuspendLayout();
+            this.grpLocalSimulation.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.numLocalSimPort)).BeginInit();
+            this.grpFirewallOptions.SuspendLayout();
             this.grpControls.SuspendLayout();
             this.grpMonitoring.SuspendLayout();
+            this.grpResourceUsage.SuspendLayout();
             this.tabLog.SuspendLayout();
             this.tabInfo.SuspendLayout();
             this.SuspendLayout();
@@ -93,7 +114,7 @@ namespace NetworkConditionSimulator
             this.tabControl.Location = new System.Drawing.Point(0, 0);
             this.tabControl.Name = "tabControl";
             this.tabControl.SelectedIndex = 0;
-            this.tabControl.Size = new System.Drawing.Size(950, 700);
+            this.tabControl.Size = new System.Drawing.Size(980, 730);
             this.tabControl.TabIndex = 0;
             //
             // tabMain
@@ -102,7 +123,7 @@ namespace NetworkConditionSimulator
             this.tabMain.Location = new System.Drawing.Point(4, 24);
             this.tabMain.Name = "tabMain";
             this.tabMain.Padding = new System.Windows.Forms.Padding(3);
-            this.tabMain.Size = new System.Drawing.Size(942, 672);
+            this.tabMain.Size = new System.Drawing.Size(972, 702);
             this.tabMain.TabIndex = 0;
             this.tabMain.Text = "Main";
             this.tabMain.UseVisualStyleBackColor = true;
@@ -117,17 +138,22 @@ namespace NetworkConditionSimulator
             //
             // splitContainerMain.Panel1
             //
-            this.splitContainerMain.Panel1.Controls.Add(this.grpAdapter);
-            this.splitContainerMain.Panel1.Controls.Add(this.grpConditions);
-            this.splitContainerMain.Panel1.Controls.Add(this.grpWinDivertOptions);
-            this.splitContainerMain.Panel1.Controls.Add(this.grpControls);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpResourceUsage);
             this.splitContainerMain.Panel1.Controls.Add(this.grpMonitoring);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpControls);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpFirewallOptions);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpLocalSimulation);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpWinDivertOptions);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpConditions);
+            this.splitContainerMain.Panel1.Controls.Add(this.grpAdapter);
+            this.splitContainerMain.Panel1.Controls.Add(this.cboBackend);
+            this.splitContainerMain.Panel1.Controls.Add(this.lblBackend);
             //
             // splitContainerMain.Panel2
             //
             this.splitContainerMain.Panel2.Controls.Add(this.txtLog);
-            this.splitContainerMain.Size = new System.Drawing.Size(936, 666);
-            this.splitContainerMain.SplitterDistance = 450;
+            this.splitContainerMain.Size = new System.Drawing.Size(966, 696);
+            this.splitContainerMain.SplitterDistance = 520;
             this.splitContainerMain.TabIndex = 0;
             //
             // grpAdapter
@@ -136,7 +162,7 @@ namespace NetworkConditionSimulator
             this.grpAdapter.Controls.Add(this.cboAdapter);
             this.grpAdapter.Controls.Add(this.lblAdapter);
             this.grpAdapter.Controls.Add(this.txtAdapterInfo);
-            this.grpAdapter.Location = new System.Drawing.Point(6, 6);
+            this.grpAdapter.Location = new System.Drawing.Point(6, 30);
             this.grpAdapter.Name = "grpAdapter";
             this.grpAdapter.Size = new System.Drawing.Size(420, 185);
             this.grpAdapter.TabIndex = 0;
@@ -198,9 +224,9 @@ namespace NetworkConditionSimulator
             this.grpConditions.Controls.Add(this.lblJitter);
             this.grpConditions.Controls.Add(this.numLatency);
             this.grpConditions.Controls.Add(this.lblLatency);
-            this.grpConditions.Location = new System.Drawing.Point(432, 6);
+            this.grpConditions.Location = new System.Drawing.Point(432, 30);
             this.grpConditions.Name = "grpConditions";
-            this.grpConditions.Size = new System.Drawing.Size(490, 160);
+            this.grpConditions.Size = new System.Drawing.Size(520, 160);
             this.grpConditions.TabIndex = 1;
             this.grpConditions.TabStop = false;
             this.grpConditions.Text = "Network Conditions";
@@ -214,7 +240,7 @@ namespace NetworkConditionSimulator
             this.numCorruption.Name = "numCorruption";
             this.numCorruption.Size = new System.Drawing.Size(100, 23);
             this.numCorruption.TabIndex = 12;
-            this.toolTip.SetToolTip(this.numCorruption, "Packet corruption percentage (bit-flip errors). Requires WinDivert.");
+            this.toolTip.SetToolTip(this.numCorruption, "Packet corruption percentage (bit-flip errors). WinDivert backend only.");
             //
             // lblCorruption
             //
@@ -287,7 +313,7 @@ namespace NetworkConditionSimulator
             this.numPacketLoss.Name = "numPacketLoss";
             this.numPacketLoss.Size = new System.Drawing.Size(100, 23);
             this.numPacketLoss.TabIndex = 5;
-            this.toolTip.SetToolTip(this.numPacketLoss, "Packet loss percentage (0-100%). Requires WinDivert for actual packet dropping.");
+            this.toolTip.SetToolTip(this.numPacketLoss, "Packet loss percentage (0-100%). WinDivert backend only.");
             //
             // lblPacketLoss
             //
@@ -306,7 +332,7 @@ namespace NetworkConditionSimulator
             this.numJitter.Name = "numJitter";
             this.numJitter.Size = new System.Drawing.Size(100, 23);
             this.numJitter.TabIndex = 3;
-            this.toolTip.SetToolTip(this.numJitter, "Jitter variance (±ms). Added to base latency. Requires WinDivert.");
+            this.toolTip.SetToolTip(this.numJitter, "Jitter variance (±ms). Added to base latency. WinDivert backend only.");
             //
             // lblJitter
             //
@@ -325,7 +351,7 @@ namespace NetworkConditionSimulator
             this.numLatency.Name = "numLatency";
             this.numLatency.Size = new System.Drawing.Size(100, 23);
             this.numLatency.TabIndex = 1;
-            this.toolTip.SetToolTip(this.numLatency, "Base latency in milliseconds (0-5000). Requires WinDivert.");
+            this.toolTip.SetToolTip(this.numLatency, "Base latency in milliseconds (0-5000). WinDivert backend only.");
             //
             // lblLatency
             //
@@ -341,23 +367,22 @@ namespace NetworkConditionSimulator
             this.grpWinDivertOptions.Controls.Add(this.chkUseWinDivert);
             this.grpWinDivertOptions.Controls.Add(this.txtFilter);
             this.grpWinDivertOptions.Controls.Add(this.lblFilter);
-            this.grpWinDivertOptions.Location = new System.Drawing.Point(432, 172);
+            this.grpWinDivertOptions.Location = new System.Drawing.Point(432, 196);
             this.grpWinDivertOptions.Name = "grpWinDivertOptions";
-            this.grpWinDivertOptions.Size = new System.Drawing.Size(490, 80);
+            this.grpWinDivertOptions.Size = new System.Drawing.Size(520, 80);
             this.grpWinDivertOptions.TabIndex = 4;
             this.grpWinDivertOptions.TabStop = false;
-            this.grpWinDivertOptions.Text = "WinDivert Options";
+            this.grpWinDivertOptions.Text = "WinDivert Options (Full Features - Requires Admin + Driver)";
+            this.grpWinDivertOptions.Visible = false;
             //
             // chkUseWinDivert
             //
             this.chkUseWinDivert.AutoSize = true;
-            this.chkUseWinDivert.Checked = true;
-            this.chkUseWinDivert.CheckState = System.Windows.Forms.CheckState.Checked;
             this.chkUseWinDivert.Location = new System.Drawing.Point(9, 25);
             this.chkUseWinDivert.Name = "chkUseWinDivert";
             this.chkUseWinDivert.Size = new System.Drawing.Size(160, 19);
             this.chkUseWinDivert.TabIndex = 2;
-            this.chkUseWinDivert.Text = "Use WinDivert (full features)";
+            this.chkUseWinDivert.Text = "Use WinDivert (legacy)";
             this.chkUseWinDivert.UseVisualStyleBackColor = true;
             this.chkUseWinDivert.CheckedChanged += new System.EventHandler(this.chkUseWinDivert_CheckedChanged);
             //
@@ -365,7 +390,7 @@ namespace NetworkConditionSimulator
             //
             this.txtFilter.Location = new System.Drawing.Point(90, 48);
             this.txtFilter.Name = "txtFilter";
-            this.txtFilter.Size = new System.Drawing.Size(390, 23);
+            this.txtFilter.Size = new System.Drawing.Size(420, 23);
             this.txtFilter.TabIndex = 1;
             this.txtFilter.Text = "(outbound || inbound) && (tcp.Port >= 7000 && tcp.Port <= 8000 || udp.Port >= 52000 && udp.Port <= 55000 || udp.Port >= 54292 && udp.Port <= 54320)";
             this.txtFilter.TextChanged += new System.EventHandler(this.txtFilter_TextChanged);
@@ -379,19 +404,110 @@ namespace NetworkConditionSimulator
             this.lblFilter.TabIndex = 0;
             this.lblFilter.Text = "Packet Filter:";
             //
+            // grpLocalSimulation
+            //
+            this.grpLocalSimulation.Controls.Add(this.lblLocalSimInfo);
+            this.grpLocalSimulation.Controls.Add(this.lblLocalSimPort);
+            this.grpLocalSimulation.Controls.Add(this.numLocalSimPort);
+            this.grpLocalSimulation.Controls.Add(this.chkRejectExternal);
+            this.grpLocalSimulation.Location = new System.Drawing.Point(432, 196);
+            this.grpLocalSimulation.Name = "grpLocalSimulation";
+            this.grpLocalSimulation.Size = new System.Drawing.Size(520, 80);
+            this.grpLocalSimulation.TabIndex = 5;
+            this.grpLocalSimulation.TabStop = false;
+            this.grpLocalSimulation.Text = "Local Simulation (Safe Mode - No Admin, No Driver, No Firewall)";
+            this.grpLocalSimulation.Visible = true;
+            //
+            // lblLocalSimInfo
+            //
+            this.lblLocalSimInfo.AutoSize = true;
+            this.lblLocalSimInfo.ForeColor = System.Drawing.Color.Green;
+            this.lblLocalSimInfo.Location = new System.Drawing.Point(6, 25);
+            this.lblLocalSimInfo.Name = "lblLocalSimInfo";
+            this.lblLocalSimInfo.Size = new System.Drawing.Size(450, 15);
+            this.lblLocalSimInfo.TabIndex = 3;
+            this.lblLocalSimInfo.Text = "✓ Isolated localhost mock environment  ✓ No system changes  ✓ Safe for testing";
+            //
+            // lblLocalSimPort
+            //
+            this.lblLocalSimPort.AutoSize = true;
+            this.lblLocalSimPort.Location = new System.Drawing.Point(6, 50);
+            this.lblLocalSimPort.Name = "lblLocalSimPort";
+            this.lblLocalSimPort.Size = new System.Drawing.Size(95, 15);
+            this.lblLocalSimPort.TabIndex = 2;
+            this.lblLocalSimPort.Text = "Server Port:";
+            //
+            // numLocalSimPort
+            //
+            this.numLocalSimPort.Location = new System.Drawing.Point(110, 48);
+            this.numLocalSimPort.Maximum = new decimal(new int[] { 65535, 0, 0, 0 });
+            this.numLocalSimPort.Minimum = new decimal(new int[] { 1024, 0, 0, 0 });
+            this.numLocalSimPort.Name = "numLocalSimPort";
+            this.numLocalSimPort.Size = new System.Drawing.Size(80, 23);
+            this.numLocalSimPort.TabIndex = 1;
+            this.numLocalSimPort.Value = new decimal(new int[] { 7777, 0, 0, 0 });
+            //
+            // chkRejectExternal
+            //
+            this.chkRejectExternal.AutoSize = true;
+            this.chkRejectExternal.Checked = true;
+            this.chkRejectExternal.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkRejectExternal.Location = new System.Drawing.Point(220, 48);
+            this.chkRejectExternal.Name = "chkRejectExternal";
+            this.chkRejectExternal.Size = new System.Drawing.Size(180, 19);
+            this.chkRejectExternal.TabIndex = 0;
+            this.chkRejectExternal.Text = "Reject External Destinations";
+            this.chkRejectExternal.UseVisualStyleBackColor = true;
+            //
+            // grpFirewallOptions
+            //
+            this.grpFirewallOptions.Controls.Add(this.lblFirewallInfo);
+            this.grpFirewallOptions.Location = new System.Drawing.Point(432, 196);
+            this.grpFirewallOptions.Name = "grpFirewallOptions";
+            this.grpFirewallOptions.Size = new System.Drawing.Size(520, 80);
+            this.grpFirewallOptions.TabIndex = 6;
+            this.grpFirewallOptions.TabStop = false;
+            this.grpFirewallOptions.Text = "Windows Firewall (Interrupt Only - Requires Admin)";
+            this.grpFirewallOptions.Visible = false;
+            //
+            // lblFirewallInfo
+            //
+            this.lblFirewallInfo.AutoSize = true;
+            this.lblFirewallInfo.ForeColor = System.Drawing.Color.Orange;
+            this.lblFirewallInfo.Location = new System.Drawing.Point(6, 25);
+            this.lblFirewallInfo.Name = "lblFirewallInfo";
+            this.lblFirewallInfo.Size = new System.Drawing.Size(450, 30);
+            this.lblFirewallInfo.TabIndex = 0;
+            this.lblFirewallInfo.Text = "⚠ Connection interruption only. No latency, jitter, loss, or corruption.\r\nRequires Administrator privileges.";
+            //
             // grpControls
             //
+            this.grpControls.Controls.Add(this.btnExportDiagnostics);
             this.grpControls.Controls.Add(this.btnEmergencyRestore);
             this.grpControls.Controls.Add(this.btnStop);
             this.grpControls.Controls.Add(this.btnStart);
             this.grpControls.Controls.Add(this.lblSimulationStatus);
             this.grpControls.Controls.Add(this.lblStatusLabel);
-            this.grpControls.Location = new System.Drawing.Point(6, 197);
+            this.grpControls.Controls.Add(this.lblBackendStatus);
+            this.grpControls.Controls.Add(this.lblAdminStatus);
+            this.grpControls.Controls.Add(this.lblDriverStatus);
+            this.grpControls.Location = new System.Drawing.Point(6, 282);
             this.grpControls.Name = "grpControls";
-            this.grpControls.Size = new System.Drawing.Size(916, 90);
+            this.grpControls.Size = new System.Drawing.Size(946, 100);
             this.grpControls.TabIndex = 2;
             this.grpControls.TabStop = false;
             this.grpControls.Text = "Simulation Control";
+            //
+            // btnExportDiagnostics
+            //
+            this.btnExportDiagnostics.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(192)))), ((int)(((byte)(192)))), ((int)(((byte)(255)))));
+            this.btnExportDiagnostics.Location = new System.Drawing.Point(750, 55);
+            this.btnExportDiagnostics.Name = "btnExportDiagnostics";
+            this.btnExportDiagnostics.Size = new System.Drawing.Size(150, 35);
+            this.btnExportDiagnostics.TabIndex = 8;
+            this.btnExportDiagnostics.Text = "Export Diagnostics";
+            this.btnExportDiagnostics.UseVisualStyleBackColor = false;
+            this.btnExportDiagnostics.Click += new System.EventHandler(this.btnExportDiagnostics_Click);
             //
             // btnEmergencyRestore
             //
@@ -399,7 +515,7 @@ namespace NetworkConditionSimulator
             this.btnEmergencyRestore.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
             this.btnEmergencyRestore.Location = new System.Drawing.Point(750, 22);
             this.btnEmergencyRestore.Name = "btnEmergencyRestore";
-            this.btnEmergencyRestore.Size = new System.Drawing.Size(150, 55);
+            this.btnEmergencyRestore.Size = new System.Drawing.Size(150, 35);
             this.btnEmergencyRestore.TabIndex = 4;
             this.btnEmergencyRestore.Text = "EMERGENCY RESTORE";
             this.btnEmergencyRestore.UseVisualStyleBackColor = false;
@@ -450,6 +566,36 @@ namespace NetworkConditionSimulator
             this.lblStatusLabel.TabIndex = 0;
             this.lblStatusLabel.Text = "Simulation Status";
             //
+            // lblBackendStatus
+            //
+            this.lblBackendStatus.AutoSize = true;
+            this.lblBackendStatus.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.lblBackendStatus.Location = new System.Drawing.Point(340, 62);
+            this.lblBackendStatus.Name = "lblBackendStatus";
+            this.lblBackendStatus.Size = new System.Drawing.Size(100, 15);
+            this.lblBackendStatus.TabIndex = 5;
+            this.lblBackendStatus.Text = "Backend: Local";
+            //
+            // lblAdminStatus
+            //
+            this.lblAdminStatus.AutoSize = true;
+            this.lblAdminStatus.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblAdminStatus.Location = new System.Drawing.Point(460, 62);
+            this.lblAdminStatus.Name = "lblAdminStatus";
+            this.lblAdminStatus.Size = new System.Drawing.Size(80, 15);
+            this.lblAdminStatus.TabIndex = 6;
+            this.lblAdminStatus.Text = "Admin: NO";
+            //
+            // lblDriverStatus
+            //
+            this.lblDriverStatus.AutoSize = true;
+            this.lblDriverStatus.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblDriverStatus.Location = new System.Drawing.Point(560, 62);
+            this.lblDriverStatus.Name = "lblDriverStatus";
+            this.lblDriverStatus.Size = new System.Drawing.Size(80, 15);
+            this.lblDriverStatus.TabIndex = 7;
+            this.lblDriverStatus.Text = "Driver: N/A";
+            //
             // grpMonitoring
             //
             this.grpMonitoring.Controls.Add(this.lblQueueSize);
@@ -461,9 +607,9 @@ namespace NetworkConditionSimulator
             this.grpMonitoring.Controls.Add(this.lblDownloadRate);
             this.grpMonitoring.Controls.Add(this.lblUploadRate);
             this.grpMonitoring.Controls.Add(this.lblConnectionStatus);
-            this.grpMonitoring.Location = new System.Drawing.Point(6, 293);
+            this.grpMonitoring.Location = new System.Drawing.Point(6, 388);
             this.grpMonitoring.Name = "grpMonitoring";
-            this.grpMonitoring.Size = new System.Drawing.Size(916, 145);
+            this.grpMonitoring.Size = new System.Drawing.Size(946, 130);
             this.grpMonitoring.TabIndex = 3;
             this.grpMonitoring.TabStop = false;
             this.grpMonitoring.Text = "Live Monitoring";
@@ -520,7 +666,7 @@ namespace NetworkConditionSimulator
             //
             // lblPacketsProcessed
             //
-            this.lblPacketsProcessed.AutoSize = true;
+            this.lblPacketsProcessed.AutoSize = true
             this.lblPacketsProcessed.Font = new System.Drawing.Font("Segoe UI", 9F);
             this.lblPacketsProcessed.Location = new System.Drawing.Point(300, 25);
             this.lblPacketsProcessed.Name = "lblPacketsProcessed";
@@ -558,13 +704,55 @@ namespace NetworkConditionSimulator
             this.lblConnectionStatus.TabIndex = 0;
             this.lblConnectionStatus.Text = "Status: Unknown";
             //
+            // grpResourceUsage
+            //
+            this.grpResourceUsage.Controls.Add(this.lblMemoryUsage);
+            this.grpResourceUsage.Controls.Add(this.lblThreadCount);
+            this.grpResourceUsage.Controls.Add(this.lblHandleCount);
+            this.grpResourceUsage.Location = new System.Drawing.Point(6, 196);
+            this.grpResourceUsage.Name = "grpResourceUsage";
+            this.grpResourceUsage.Size = new System.Drawing.Size(420, 80);
+            this.grpResourceUsage.TabIndex = 7;
+            this.grpResourceUsage.TabStop = false;
+            this.grpResourceUsage.Text = "Resource Usage";
+            //
+            // lblMemoryUsage
+            //
+            this.lblMemoryUsage.AutoSize = true;
+            this.lblMemoryUsage.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblMemoryUsage.Location = new System.Drawing.Point(10, 25);
+            this.lblMemoryUsage.Name = "lblMemoryUsage";
+            this.lblMemoryUsage.Size = new System.Drawing.Size(100, 15);
+            this.lblMemoryUsage.TabIndex = 0;
+            this.lblMemoryUsage.Text = "Memory: 0 MB";
+            //
+            // lblThreadCount
+            //
+            this.lblThreadCount.AutoSize = true;
+            this.lblThreadCount.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblThreadCount.Location = new System.Drawing.Point(10, 45);
+            this.lblThreadCount.Name = "lblThreadCount";
+            this.lblThreadCount.Size = new System.Drawing.Size(80, 15);
+            this.lblThreadCount.TabIndex = 1;
+            this.lblThreadCount.Text = "Threads: 0";
+            //
+            // lblHandleCount
+            //
+            this.lblHandleCount.AutoSize = true;
+            this.lblHandleCount.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblHandleCount.Location = new System.Drawing.Point(10, 65);
+            this.lblHandleCount.Name = "lblHandleCount";
+            this.lblHandleCount.Size = new System.Drawing.Size(80, 15);
+            this.lblHandleCount.TabIndex = 2;
+            this.lblHandleCount.Text = "Handles: 0";
+            //
             // tabLog
             //
             this.tabLog.Controls.Add(this.txtLog);
             this.tabLog.Location = new System.Drawing.Point(4, 24);
             this.tabLog.Name = "tabLog";
             this.tabLog.Padding = new System.Windows.Forms.Padding(3);
-            this.tabLog.Size = new System.Drawing.Size(942, 672);
+            this.tabLog.Size = new System.Drawing.Size(972, 702);
             this.tabLog.TabIndex = 1;
             this.tabLog.Text = "Full Log";
             this.tabLog.UseVisualStyleBackColor = true;
@@ -576,10 +764,10 @@ namespace NetworkConditionSimulator
             this.txtLog.Font = new System.Drawing.Font("Consolas", 9F);
             this.txtLog.ForeColor = System.Drawing.Color.White;
             this.txtLog.Location = new System.Drawing.Point(3, 3);
-                        this.txtLog.Name = "txtLog";
+            this.txtLog.Name = "txtLog";
             this.txtLog.ReadOnly = true;
             this.txtLog.ScrollBars = System.Windows.Forms.RichTextBoxScrollBars.Both;
-            this.txtLog.Size = new System.Drawing.Size(936, 666);
+            this.txtLog.Size = new System.Drawing.Size(966, 696);
             this.txtLog.TabIndex = 0;
             this.txtLog.WordWrap = false;
             //
@@ -589,7 +777,7 @@ namespace NetworkConditionSimulator
             this.tabInfo.Location = new System.Drawing.Point(4, 24);
             this.tabInfo.Name = "tabInfo";
             this.tabInfo.Padding = new System.Windows.Forms.Padding(3);
-            this.tabInfo.Size = new System.Drawing.Size(942, 672);
+            this.tabInfo.Size = new System.Drawing.Size(972, 702);
             this.tabInfo.TabIndex = 2;
             this.tabInfo.Text = "Research Notes";
             this.tabInfo.UseVisualStyleBackColor = true;
@@ -599,24 +787,47 @@ namespace NetworkConditionSimulator
             this.txtInfo.Dock = System.Windows.Forms.DockStyle.Fill;
             this.txtInfo.Font = new System.Drawing.Font("Consolas", 9F);
             this.txtInfo.Location = new System.Drawing.Point(3, 3);
-            this.txtInfo.Multiline = true;
+            this.txtInfo.Multiline = true
             this.txtInfo.Name = "txtInfo";
             this.txtInfo.ReadOnly = true;
             this.txtInfo.ScrollBars = System.Windows.Forms.ScrollBars.Both;
-            this.txtInfo.Size = new System.Drawing.Size(936, 666);
+            this.txtInfo.Size = new System.Drawing.Size(966, 696);
             this.txtInfo.TabIndex = 0;
             this.txtInfo.WordWrap = true;
+            //
+            // cboBackend
+            //
+            this.cboBackend.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.cboBackend.FormattingEnabled = true;
+            this.cboBackend.Items.AddRange(new object[] {
+            NetworkConditionSimulator.Models.SimulationBackend.LocalSimulation,
+            NetworkConditionSimulator.Models.SimulationBackend.WinDivert,
+            NetworkConditionSimulator.Models.SimulationBackend.WindowsFirewall});
+            this.cboBackend.Location = new System.Drawing.Point(90, 4);
+            this.cboBackend.Name = "cboBackend";
+            this.cboBackend.Size = new System.Drawing.Size(230, 23);
+            this.cboBackend.TabIndex = 8;
+            this.cboBackend.SelectedIndexChanged += new System.EventHandler(this.cboBackend_SelectedIndexChanged);
+            //
+            // lblBackend
+            //
+            this.lblBackend.AutoSize = true;
+            this.lblBackend.Location = new System.Drawing.Point(6, 7);
+            this.lblBackend.Name = "lblBackend";
+            this.lblBackend.Size = new System.Drawing.Size(85, 15);
+            this.lblBackend.TabIndex = 9;
+            this.lblBackend.Text = "Backend:";
             //
             // MainForm
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(950, 700);
+            this.ClientSize = new System.Drawing.Size(980, 730);
             this.Controls.Add(this.tabControl);
             this.MinimumSize = new System.Drawing.Size(850, 600);
             this.Name = "MainForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "Network Condition Simulator - ROB RUN Research Tool";
+            this.Text = "Network Condition Simulator - Research Tool";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.MainForm_FormClosing);
             this.tabControl.ResumeLayout(false);
             this.tabMain.ResumeLayout(false);
@@ -636,12 +847,18 @@ namespace NetworkConditionSimulator
             ((System.ComponentModel.ISupportInitialize)(this.numLatency)).EndInit();
             this.grpWinDivertOptions.ResumeLayout(false);
             this.grpWinDivertOptions.PerformLayout();
+            this.grpLocalSimulation.ResumeLayout(false);
+            this.grpLocalSimulation.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.numLocalSimPort)).EndInit();
+            this.grpFirewallOptions.ResumeLayout(false);
+            this.grpFirewallOptions.PerformLayout();
             this.grpControls.ResumeLayout(false);
             this.grpControls.PerformLayout();
             this.grpMonitoring.ResumeLayout(false);
             this.grpMonitoring.PerformLayout();
+            this.grpResourceUsage.ResumeLayout(false);
+            this.grpResourceUsage.PerformLayout();
             this.tabLog.ResumeLayout(false);
-            this.tabLog.PerformLayout();
             this.tabInfo.ResumeLayout(false);
             this.tabInfo.PerformLayout();
             this.ResumeLayout(false);
@@ -673,12 +890,23 @@ namespace NetworkConditionSimulator
         private System.Windows.Forms.CheckBox chkUseWinDivert;
         private System.Windows.Forms.TextBox txtFilter;
         private System.Windows.Forms.Label lblFilter;
+        private System.Windows.Forms.GroupBox grpLocalSimulation;
+        private System.Windows.Forms.Label lblLocalSimInfo;
+        private System.Windows.Forms.Label lblLocalSimPort;
+        private System.Windows.Forms.NumericUpDown numLocalSimPort;
+        private System.Windows.Forms.CheckBox chkRejectExternal;
+        private System.Windows.Forms.GroupBox grpFirewallOptions;
+        private System.Windows.Forms.Label lblFirewallInfo;
         private System.Windows.Forms.GroupBox grpControls;
+        private System.Windows.Forms.Button btnExportDiagnostics;
         private System.Windows.Forms.Button btnEmergencyRestore;
         private System.Windows.Forms.Button btnStop;
         private System.Windows.Forms.Button btnStart;
         private System.Windows.Forms.Label lblSimulationStatus;
         private System.Windows.Forms.Label lblStatusLabel;
+        private System.Windows.Forms.Label lblBackendStatus;
+        private System.Windows.Forms.Label lblAdminStatus;
+        private System.Windows.Forms.Label lblDriverStatus;
         private System.Windows.Forms.GroupBox grpMonitoring;
         private System.Windows.Forms.Label lblQueueSize;
         private System.Windows.Forms.Label lblBytesProcessed;
@@ -689,10 +917,16 @@ namespace NetworkConditionSimulator
         private System.Windows.Forms.Label lblDownloadRate;
         private System.Windows.Forms.Label lblUploadRate;
         private System.Windows.Forms.Label lblConnectionStatus;
+        private System.Windows.Forms.GroupBox grpResourceUsage;
+        private System.Windows.Forms.Label lblMemoryUsage;
+        private System.Windows.Forms.Label lblThreadCount;
+        private System.Windows.Forms.Label lblHandleCount;
         private System.Windows.Forms.TabPage tabLog;
         private System.Windows.Forms.RichTextBox txtLog;
         private System.Windows.Forms.TabPage tabInfo;
         private System.Windows.Forms.TextBox txtInfo;
         private System.Windows.Forms.ToolTip toolTip;
+        private System.Windows.Forms.ComboBox cboBackend;
+        private System.Windows.Forms.Label lblBackend;
     }
 }

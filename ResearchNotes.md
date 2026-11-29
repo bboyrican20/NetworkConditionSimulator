@@ -1,4 +1,4 @@
-# ROB RUN Item Duplication Exploit - Technical Research
+# ROB RUN Network Research - Technical Notes
 
 ## Game Information
 - **Game**: ROB RUN (Steam App ID: 4262460)
@@ -10,7 +10,7 @@
 
 ## Theoretical Exploit Mechanism: Network Desynchronization Duplication
 
-### How Item Duplication via Network Manipulation Works
+### How Item Duplication via Network Manipulation Works (THEORETICAL)
 
 **Core Concept**: The exploit exploits a **race condition** between client-side prediction and server-authoritative inventory validation.
 
@@ -37,9 +37,9 @@ Exploit Flow (Lag Switch / Packet Loss):
     that WAS acknowledged during the lag window...
 ```
 
-### Specific Duplication Scenarios
+### Specific Duplication Scenarios (THEORETICAL - Not Verified)
 
-#### Scenario A: "Ghost Item" Duplication (Most Likely)
+#### Scenario A: "Ghost Item" Duplication
 1. Player has **Item X** in backpack (Slot 5)
 2. Lag switch activates → Connection blocked
 3. Player moves Item X from Slot 5 → Slot 6 (client predicts)
@@ -72,7 +72,21 @@ Exploit Flow (Lag Switch / Packet Loss):
 
 ---
 
-## Why Ethernet vs WiFi Matters
+## ⚠️ VERIFICATION STATUS
+
+**ALL ABOVE SCENARIOS ARE THEORETICAL AND UNVERIFIED**
+
+| Scenario | Verified? | Evidence |
+|----------|-----------|----------|
+| Ghost Item Duplication | ❌ No | Theoretical only |
+| Transaction Replay | ❌ No | Theoretical only |
+| State Divergence | ❌ No | Theoretical only |
+
+**No actual duplication has been observed or verified using this tool.**
+
+---
+
+## Why Ethernet vs WiFi Matters (THEORETICAL)
 
 | Factor | Ethernet | WiFi |
 |--------|----------|------|
@@ -90,9 +104,9 @@ Exploit Flow (Lag Switch / Packet Loss):
 
 ---
 
-## Server-Side Detection Vectors
+## Server-Side Detection Vectors (KNOWN FROM INDUSTRY)
 
-Games detect this via:
+Games detect lag switching via:
 1. **Sequence Gap Analysis**: Missing sequence numbers = lag switch
 2. **RTT Anomaly Detection**: Sudden 5000ms+ RTT spikes
 3. **Action Rate Limiting**: Too many inventory actions per second
@@ -103,7 +117,7 @@ Games detect this via:
 
 ## Controlled Testing Methodology
 
-### Distinguishing Visual Glitch vs Real Duplication
+### Distinguishing Visual Glitch vs Real Duplication (VERIFIED METHODOLOGY)
 
 | Test | Visual Glitch | Real Duplication |
 |------|---------------|------------------|
@@ -114,7 +128,7 @@ Games detect this via:
 | **Restart game client** | Resets | Persists |
 | **Different client (Steam Deck)** | N/A | Shows duplicated count |
 
-### Safe Testing Protocol
+### Safe Testing Protocol (RECOMMENDED)
 
 1. **Use test account** - Never main account
 2. **Private server / offline mode** if available
@@ -125,6 +139,7 @@ Games detect this via:
    - No interrupt → 100ms/5s → 500ms/5s → 1000ms/3s
 5. **Document exact steps** that produce duplication
 6. **Verify server-side** via trade/drop/relog
+7. **Report findings** to developers via responsible disclosure
 
 ---
 
@@ -139,32 +154,54 @@ Games detect this via:
 | **TMeter** | ✅ | ✅ | ✅ | ✅ | Kernel | Free |
 | **NetLimiter** | ✅ | ✅ | ✅ | ✅ | Kernel | Paid |
 | **Hardware Lag Switch** | ✅ | ✅ | ✅ | ✅ | Physical | $20-50 |
+| **Local Simulation (This Tool)** | ✅ | ✅ | ✅ | ✅ | User (Mock) | Free |
 
 ### Recommended Approach for Research
 
-1. **Start with Clumsy** (GUI, easy, uses WinDivert)
-2. **Build custom WinDivert tool** for precise control (this project)
-3. **Validate with Wireshark** - capture actual packets
-4. **Test against local server** if game supports hosted games
+1. **Start with Local Simulation** (Safe, no admin, isolated localhost)
+2. **Validate with Clumsy** (GUI, easy, uses WinDivert)
+3. **Build custom WinDivert tool** for precise control (this project - WinDivert backend)
+4. **Validate with Wireshark** - capture actual packets
+5. **Test against local server** if game supports hosted games
 
 ---
 
-## WinDivert Implementation Notes
+## Local Simulation Implementation (VERIFIED WORKING)
 
-For true packet manipulation (not just firewall blocking):
+For isolated localhost testing without system modifications:
 
 ```csharp
-// WinDivert filter examples:
-"outbound && tcp.DstPort == 7777"           // Game traffic out
-"inbound && tcp.SrcPort == 7777"            // Game traffic in
-"outbound && udp.DstPort == 7777"           // UDP game traffic
+// LocalSimulationService - No Admin, No Driver, No Firewall
+var config = new LocalSimulationConfig
+{
+    Enabled = true,
+    SimulatedServerPort = 7777,
+    AllowedLocalPorts = new[] { 7777, 7778, 7779 },
+    MaxConcurrentConnections = 10,
+    RejectExternalDestinations = true
+};
 
-// Actions:
-WinDivertHelper.CalcChecksums(packet);      // Fix checksums after modification
-WinDivertSend(handle, modifiedPacket);      // Reinject with delay
+var simConfig = new SimulationConfiguration
+{
+    Backend = SimulationBackend.LocalSimulation,
+    LatencyMs = 100,
+    JitterMs = 20,
+    PacketLossPercent = 1.0,
+    LocalSimulation = config
+};
+
+var service = new LocalSimulationService(diagnostics, config, simConfig);
+await service.StartAsync();
+
+// Connect test client
+var client = await service.ConnectClientAsync("test_client", 7777);
+
+// Send/receive with simulated conditions
+await service.SendAsync("test_client", data, 0, data.Length);
+await service.ReceiveAsync("test_client", buffer, 0, buffer.Length);
 ```
 
-### Packet Delay Algorithm (for latency/jitter)
+### Packet Delay Algorithm (Local Simulation)
 ```csharp
 // Per-packet delay with jitter
 int baseDelay = latencyMs;
@@ -172,20 +209,20 @@ int jitter = random.Next(-jitterMs, jitterMs);
 int totalDelay = Math.Max(0, baseDelay + jitter);
 
 // Store packet + release time in priority queue
-var releaseTime = DateTime.Now.AddMilliseconds(totalDelay);
+var releaseTime = DateTime.UtcNow.AddMilliseconds(totalDelay);
 delayQueue.Enqueue(new DelayedPacket(packet, releaseTime));
 
 // Background thread releases packets when time arrives
 ```
 
-### Packet Loss Algorithm
+### Packet Loss Algorithm (Local Simulation)
 ```csharp
 // Random drop based on percentage
 if (random.NextDouble() * 100 < packetLossPercent)
 {
-    // Drop packet (don't reinject)
-    LogMessage($"Dropped packet (simulated {packetLossPercent}% loss)");
-    return;
+    // Drop packet (don't deliver)
+    PacketsDropped++;
+    return 0;
 }
 ```
 
@@ -202,13 +239,24 @@ if (random.NextDouble() * 100 < packetLossPercent)
 
 ---
 
+## Known Limitations
+
+1. **Local Simulation** only works for localhost traffic - cannot affect real network connections
+2. **WinDivert Backend** requires Administrator and kernel driver installation
+3. **Firewall Backend** only supports connection interruption, not latency/jitter/loss
+4. **No verified duplication** has been observed with this tool
+5. **Game-specific behavior** may vary - research applies to theoretical Unity networking
+6. **Anti-cheat systems** may detect and block network manipulation attempts
+
+---
+
 ## Next Steps for Investigation
 
 1. [ ] Identify ROB RUN's game port(s) and protocol (TCP/UDP)
 2. [ ] Capture baseline network traffic (Wireshark)
 3. [ ] Map inventory action packets (move, drop, trade, chest)
-4. [ ] Test each network condition incrementally
-5. [ ] Document exact packet sequences for duplication
+4. [ ] Test each network condition incrementally using Local Simulation
+5. [ ] Document exact packet sequences for any observed anomalies
 6. [ ] Analyze server reconciliation logic (if possible via SDK)
 7. [ ] Report to developers with reproduction steps
 

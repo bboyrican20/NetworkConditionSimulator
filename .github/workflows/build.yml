@@ -3,6 +3,8 @@ name: Build Network Condition Simulator
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       create_release:
@@ -18,7 +20,7 @@ jobs:
   build:
     name: Build Windows x64
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
@@ -32,15 +34,13 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Verify WinDivert binaries exist
+      - name: Verify WinDivert binaries exist (optional)
         run: |
           if ((Test-Path "WinDivert.dll") -and (Test-Path "WinDivert64.sys")) {
             Write-Host "WinDivert.dll: OK ($(Get-Item WinDivert.dll).Length bytes)" -ForegroundColor Green
             Write-Host "WinDivert64.sys: OK ($(Get-Item WinDivert64.sys).Length bytes)" -ForegroundColor Green
           } else {
-            Write-Host "ERROR: WinDivert binaries not found in repository!" -ForegroundColor Red
-            Write-Host "Please ensure WinDivert.dll and WinDivert64.sys are committed to the repo root." -ForegroundColor Red
-            exit 1
+            Write-Host "WinDivert binaries not found - local simulation backend will be used (this is OK)" -ForegroundColor Yellow
           }
 
       - name: Restore dependencies
@@ -50,7 +50,14 @@ jobs:
         run: |
           dotnet build NetworkConditionSimulator.csproj -c Release -r win-x64 --no-restore -p:PlatformTarget=x64 -v d 2>&1 | Tee-Object -FilePath build.log
           Get-Content build.log
-        shell: pwsh
+
+      - name: Run tests
+        run: |
+          if (Test-Path "NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj") {
+            dotnet test NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj -c Release --no-restore --logger "trx;LogFileName=test_results.trx" --results-directory ./TestResults -v n
+          } else {
+            Write-Host "No test project found, skipping tests" -ForegroundColor Yellow
+          }
 
       - name: Upload build log
         if: always()
@@ -58,6 +65,14 @@ jobs:
         with:
           name: build-log
           path: build.log
+          retention-days: 30
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ./TestResults/
           retention-days: 30
 
       - name: Publish single-file executable
@@ -72,10 +87,10 @@ jobs:
             -o ./publish `
             -v d
 
-      - name: Copy WinDivert files to publish
+      - name: Copy WinDivert files to publish (if available)
         run: |
-          Copy-Item WinDivert.dll ./publish/ -Force
-          Copy-Item WinDivert64.sys ./publish/ -Force
+          if (Test-Path "WinDivert.dll") { Copy-Item WinDivert.dll ./publish/ -Force }
+          if (Test-Path "WinDivert64.sys") { Copy-Item WinDivert64.sys ./publish/ -Force }
           Write-Host "Publish folder contents:"
           Get-ChildItem ./publish/ | Format-Table Name, Length -AutoSize
 
@@ -91,6 +106,41 @@ jobs:
         with:
           name: NetworkConditionSimulator-full-win-x64
           path: ./publish/*
+          retention-days: 30
+
+  test:
+    name: Run Tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore NetworkConditionSimulator.csproj
+
+      - name: Build test project
+        run: dotnet build NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj -c Release --no-restore
+
+      - name: Run tests
+        run: |
+          dotnet test NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj -c Release --no-build --logger "trx;LogFileName=test_results.trx" --results-directory ./TestResults -v n
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ./TestResults/
           retention-days: 30
 
   release:
@@ -115,9 +165,12 @@ jobs:
           body: |
             Automated build #${{ github.run_number }}
 
-            **Download:** `NetworkConditionSimulator.exe` (self-contained, includes WinDivert driver)
+            **Download:** `NetworkConditionSimulator.exe` (self-contained, includes WinDivert driver if available)
 
-            **Requirements:** Windows 10/11 x64, Run as Administrator
+            **Requirements:** Windows 10/11 x64
+            - **Local Simulation (Default):** No admin required, no driver, no firewall changes
+            - **WinDivert Backend:** Requires Administrator, WinDivert driver
+            - **Firewall Backend:** Requires Administrator
 
             **Features:**
             - Latency injection (0-5000ms)
@@ -128,6 +181,10 @@ jobs:
             - Emergency network restore
             - Real-time packet monitoring
             - Auto game port detection
+            - **NEW:** Isolated localhost simulation for safe testing
+            - **NEW:** Comprehensive diagnostic logging with export
+            - **NEW:** Configuration validation
+            - **NEW:** Emergency recovery with verification
           files: ./release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
