@@ -458,11 +458,17 @@ namespace NetworkConditionSimulator
                 // GetProcessesByName doesn't work with spaces, so use GetProcesses() + filter
                 var allProcesses = Process.GetProcesses();
                 var processes = allProcesses.Where(p =>
-                    p.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase) ||
-                    p.ProcessName.Equals("RobRun", StringComparison.OrdinalIgnoreCase) ||
-                    p.ProcessName.Equals("ROB_RUN", StringComparison.OrdinalIgnoreCase) ||
-                    (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase))
-                ).ToArray();
+                {
+                    var pn = p.ProcessName?.Trim() ?? "";
+                    return pn.Equals(processName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("RobRun", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("ROB_RUN", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("rob_run", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("ROB-RUN", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("GameAssembly", StringComparison.OrdinalIgnoreCase) ||
+                           pn.Equals("UnityPlayer", StringComparison.OrdinalIgnoreCase) ||
+                           (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase));
+                }).ToArray();
 
                 if (processes.Length > 0)
                 {
