@@ -44,10 +44,10 @@ jobs:
           }
 
       - name: Restore dependencies
-        run: dotnet restore NetworkConditionSimulator.csproj -v n
+        run: dotnet restore NetworkConditionSimulator.csproj -v d
 
       - name: Build Release x64
-        run: dotnet build NetworkConditionSimulator.csproj -c Release -r win-x64 --no-restore -p:PlatformTarget=x64 -v n
+        run: dotnet build NetworkConditionSimulator.csproj -c Release -r win-x64 --no-restore -p:PlatformTarget=x64 -v d
 
       - name: Publish single-file executable
         run: |
@@ -59,7 +59,7 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -o ./publish `
-            -v n
+            -v d
 
       - name: Copy WinDivert files to publish
         run: |
