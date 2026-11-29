@@ -49,26 +49,23 @@ namespace NetworkConditionSimulator
         }
 
         /// <summary>
-        /// WINDIVERT_ADDRESS — exact layout from windivert.h (WinDivert 2.2.0)
+        /// WINDIVERT_ADDRESS — matches original working layout (WinDivert 2.2.0)
         /// struct {
-        ///     WINDIVERT_LAYER Layer;    // 4 bytes
-        ///     UINT32 IfIdx;             // 4 bytes
-        ///     UINT32 SubIfIdx;          // 4 bytes
-        ///     UINT64 Timestamp;         // 8 bytes (8-byte aligned)
-        ///     UINT8 Direction;          // 1 byte
-        ///     // implicit padding to 8-byte boundary = 32 bytes total
+        ///     WINDIVERT_LAYER Layer;
+        ///     UINT32 IfIdx;
+        ///     UINT32 SubIfIdx;
+        ///     UINT64 Timestamp;
+        ///     UINT32 Direction;  // 4 bytes for alignment compatibility
         /// }
-        /// Default alignment (Pack=8 on x64) handles the 8-byte alignment of Timestamp automatically.
         /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         private struct WINDIVERT_ADDRESS
         {
-            public WinDivertLayer Layer;      // offset 0, 4 bytes
-            public uint IfIdx;                // offset 4, 4 bytes
-            public uint SubIfIdx;             // offset 8, 4 bytes
-            public ulong Timestamp;           // offset 16, 8 bytes (8-byte aligned)
-            public byte Direction;            // offset 24, 1 byte (0=Outbound, 1=Inbound)
-            // 7 bytes implicit padding to reach multiple of 8 = 32 bytes total
+            public WinDivertLayer Layer;
+            public uint IfIdx;
+            public uint SubIfIdx;
+            public ulong Timestamp;
+            public uint Direction; // 0=Outbound, 1=Inbound
         }
 
         /// <summary>
@@ -84,37 +81,37 @@ namespace NetworkConditionSimulator
         /// <summary>
         /// Opens a WinDivert handle.
         /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
         private static extern IntPtr WinDivertOpen(string filter, WinDivertLayer layer, short priority, WinDivertFlags flags);
 
         /// <summary>
         /// Closes a WinDivert handle.
         /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertClose(IntPtr handle);
 
         /// <summary>
         /// Receives a packet.
         /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertRecv(IntPtr handle, IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, out uint readLen);
 
         /// <summary>
         /// Sends a packet.
         /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertSend(IntPtr handle, IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, out uint writeLen);
 
         /// <summary>
         /// Calculates checksums for a packet.
         /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl)]
         private static extern bool WinDivertHelperCalcChecksums(IntPtr pPacket, uint packetLen, ref WINDIVERT_ADDRESS pAddr, uint flags);
 
         /// <summary>
         /// Gets error string from WinDivert error code.
         /// </summary>
-        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi, SetLastError = true)]
+        [DllImport(WINDIVERT_DLL, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         private static extern IntPtr WinDivertGetErrorString(int error);
 
         #endregion
