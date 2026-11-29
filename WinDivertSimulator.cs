@@ -455,13 +455,14 @@ namespace NetworkConditionSimulator
 
             try
             {
-                var processes = Process.GetProcessesByName(processName);
-                if (processes.Length == 0)
-                {
-                    processes = Process.GetProcessesByName("RobRun");
-                    if (processes.Length == 0)
-                        processes = Process.GetProcessesByName("ROB_RUN");
-                }
+                // GetProcessesByName doesn't work with spaces, so use GetProcesses() + filter
+                var allProcesses = Process.GetProcesses();
+                var processes = allProcesses.Where(p =>
+                    p.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase) ||
+                    p.ProcessName.Equals("RobRun", StringComparison.OrdinalIgnoreCase) ||
+                    p.ProcessName.Equals("ROB_RUN", StringComparison.OrdinalIgnoreCase) ||
+                    (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase))
+                ).ToArray();
 
                 if (processes.Length > 0)
                 {

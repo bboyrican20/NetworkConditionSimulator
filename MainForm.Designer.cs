@@ -367,7 +367,7 @@ namespace NetworkConditionSimulator
             this.txtFilter.Name = "txtFilter";
             this.txtFilter.Size = new System.Drawing.Size(390, 23);
             this.txtFilter.TabIndex = 1;
-            this.txtFilter.Text = "outbound && (tcp.DstPort >= 7000 && tcp.DstPort <= 8000 || udp.DstPort >= 7000 && udp.DstPort <= 8000)";
+            this.txtFilter.Text = "(outbound || inbound) && (tcp.Port >= 7000 && tcp.Port <= 8000 || udp.Port >= 52000 && udp.Port <= 55000 || udp.Port >= 54292 && udp.Port <= 54320)";
             this.txtFilter.TextChanged += new System.EventHandler(this.txtFilter_TextChanged);
             //
             // lblFilter
