@@ -100,6 +100,7 @@ namespace NetworkConditionSimulator
 
         private readonly SimulatorConfig _config;
         private IntPtr _handle = IntPtr.Zero;
+        private readonly ReaderWriterLockSlim _handleLock = new(LockRecursionPolicy.NoRecursion);
         private CancellationTokenSource _cts = new();
         private Task? _processingTask;
         private Task? _releaseTask;
@@ -122,7 +123,21 @@ namespace NetworkConditionSimulator
         public long PacketsSentFailed { get; private set; }
         public long BytesProcessed { get; private set; }
 
-        public bool IsRunning => _handle != IntPtr.Zero;
+        public bool IsRunning
+        {
+            get
+            {
+                _handleLock.EnterReadLock();
+                try
+                {
+                    return _handle != IntPtr.Zero;
+                }
+                finally
+                {
+                    _handleLock.ExitReadLock();
+                }
+            }
+        }
         public int QueueSize => _delayQueue.Count;
 
         public event Action<string>? OnLog;
@@ -143,41 +158,49 @@ namespace NetworkConditionSimulator
 
         public bool Start()
         {
-            if (_handle != IntPtr.Zero) return true;
-
+            _handleLock.EnterWriteLock();
             try
             {
-                _handle = WinDivertOpen(_config.Filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
+                if (_handle != IntPtr.Zero) return true;
 
-                if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
+                try
                 {
-                    int error = Marshal.GetLastWin32Error();
-                    var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
-                    Log($"Failed to open WinDivert: {errorMsg} (Error {error})");
-                    Log($"Filter: {_config.Filter}");
-                    Log("Ensure WinDivert64.sys is installed and running as Administrator");
-                    _handle = IntPtr.Zero;
+                    _handle = WinDivertOpen(_config.Filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
+
+                    if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
+                        Log($"Failed to open WinDivert: {errorMsg} (Error {error})");
+                        Log($"Filter: {_config.Filter}");
+                        Log("Ensure WinDivert64.sys is installed and running as Administrator");
+                        _handle = IntPtr.Zero;
+                        return false;
+                    }
+
+                    // Start background tasks AFTER handle is valid
+                    _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
+                    _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
+                    _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
+
+                    // Reset interrupt state machine on new start
+                    _interruptInitialized = false;
+                    _isInterrupting = false;
+                    _interruptWindowEnd = DateTime.MinValue;
+                    _nextInterruptWindowStart = DateTime.MinValue;
+
+                    Log($"WinDivert started with filter: {_config.Filter}");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Log($"Exception starting WinDivert: {ex.Message}");
                     return false;
                 }
-
-                // Start background tasks AFTER handle is valid
-                _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
-                _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
-                _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
-
-                // Reset interrupt state machine on new start
-                _interruptInitialized = false;
-                _isInterrupting = false;
-                _interruptWindowEnd = DateTime.MinValue;
-                _nextInterruptWindowStart = DateTime.MinValue;
-
-                Log($"WinDivert started with filter: {_config.Filter}");
-                return true;
             }
-            catch (Exception ex)
+            finally
             {
-                Log($"Exception starting WinDivert: {ex.Message}");
-                return false;
+                _handleLock.ExitWriteLock();
             }
         }
 
@@ -185,10 +208,18 @@ namespace NetworkConditionSimulator
         {
             _cts.Cancel();
 
-            if (_handle != IntPtr.Zero)
+            _handleLock.EnterWriteLock();
+            try
             {
-                WinDivertClose(_handle);
-                _handle = IntPtr.Zero;
+                if (_handle != IntPtr.Zero)
+                {
+                    WinDivertClose(_handle);
+                    _handle = IntPtr.Zero;
+                }
+            }
+            finally
+            {
+                _handleLock.ExitWriteLock();
             }
 
             // Drain delay queue
@@ -220,7 +251,18 @@ namespace NetworkConditionSimulator
             }
 
             // If running, need to reopen handle with new filter
-            if (_handle != IntPtr.Zero)
+            bool isRunning;
+            _handleLock.EnterReadLock();
+            try
+            {
+                isRunning = _handle != IntPtr.Zero;
+            }
+            finally
+            {
+                _handleLock.ExitReadLock();
+            }
+
+            if (isRunning)
             {
                 RestartWithNewFilter(filter);
             }
@@ -228,54 +270,65 @@ namespace NetworkConditionSimulator
 
         private void RestartWithNewFilter(string filter)
         {
+            _handleLock.EnterWriteLock();
             try
             {
-                Log($"Restarting WinDivert with new filter: {filter}");
-
-                // Cancel current tasks
-                _cts.Cancel();
-                var oldTasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
-                if (oldTasks.Length > 0)
-                    Task.WaitAll(oldTasks, TimeSpan.FromSeconds(2));
-
-                // Create new cancellation token source for new tasks
-                _cts.Dispose();
-                _cts = new CancellationTokenSource();
-
-                // Close current handle
-                WinDivertClose(_handle);
-                _handle = IntPtr.Zero;
-
-                // Drain queue
-                while (_delayQueue.TryDequeue(out _)) { }
-
-                // Open with new filter
-                _handle = WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
-
-                if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
+                try
                 {
-                    int error = Marshal.GetLastWin32Error();
-                    var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
-                    Log($"Failed to reopen WinDivert with new filter: {errorMsg} (Error {error})");
-                    return;
+                    Log($"Restarting WinDivert with new filter: {filter}");
+
+                    // Cancel current tasks
+                    _cts.Cancel();
+                    var oldTasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
+                    if (oldTasks.Length > 0)
+                        Task.WaitAll(oldTasks, TimeSpan.FromSeconds(2));
+
+                    // Create new cancellation token source for new tasks
+                    _cts.Dispose();
+                    _cts = new CancellationTokenSource();
+
+                    // Close current handle
+                    if (_handle != IntPtr.Zero)
+                    {
+                        WinDivertClose(_handle);
+                        _handle = IntPtr.Zero;
+                    }
+
+                    // Drain queue
+                    while (_delayQueue.TryDequeue(out _)) { }
+
+                    // Open with new filter
+                    _handle = WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertFlags.None);
+
+                    if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        var errorMsg = Marshal.PtrToStringAnsi(WinDivertGetErrorString(error));
+                        Log($"Failed to reopen WinDivert with new filter: {errorMsg} (Error {error})");
+                        return;
+                    }
+
+                    // Start new background tasks with new handle
+                    _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
+                    _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
+                    _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
+
+                    // Reset interrupt state machine on new start
+                    _interruptInitialized = false;
+                    _isInterrupting = false;
+                    _interruptWindowEnd = DateTime.MinValue;
+                    _nextInterruptWindowStart = DateTime.MinValue;
+
+                    Log($"WinDivert reopened with filter: {filter}");
                 }
-
-                // Start new background tasks with new handle
-                _processingTask = Task.Run(ProcessPacketsAsync, _cts.Token);
-                _releaseTask = Task.Run(ReleasePacketsAsync, _cts.Token);
-                _interruptTask = Task.Run(UpdateInterruptStateAsync, _cts.Token);
-
-                // Reset interrupt state machine on new start
-                _interruptInitialized = false;
-                _isInterrupting = false;
-                _interruptWindowEnd = DateTime.MinValue;
-                _nextInterruptWindowStart = DateTime.MinValue;
-
-                Log($"WinDivert reopened with filter: {filter}");
+                catch (Exception ex)
+                {
+                    Log($"Exception restarting WinDivert: {ex.Message}");
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                Log($"Exception restarting WinDivert: {ex.Message}");
+                _handleLock.ExitWriteLock();
             }
         }
 
@@ -291,10 +344,23 @@ namespace NetworkConditionSimulator
 
             try
             {
-                while (!_cts.Token.IsCancellationRequested && _handle != IntPtr.Zero)
+                while (!_cts.Token.IsCancellationRequested)
                 {
+                    IntPtr currentHandle;
+                    _handleLock.EnterReadLock();
+                    try
+                    {
+                        currentHandle = _handle;
+                    }
+                    finally
+                    {
+                        _handleLock.ExitReadLock();
+                    }
+
+                    if (currentHandle == IntPtr.Zero) break;
+
                     uint readLen = 0;
-                    bool result = WinDivertRecv(_handle, buffer, (uint)bufferSize, ref addr, out readLen);
+                    bool result = WinDivertRecv(currentHandle, buffer, (uint)bufferSize, ref addr, out readLen);
 
                     if (!result)
                     {
@@ -356,7 +422,7 @@ namespace NetworkConditionSimulator
                         continue;
                     }
 
-                    SendPacket(buffer, readLen, ref addr);
+                    SendPacket(currentHandle, buffer, readLen, ref addr);
                 }
             }
             finally
@@ -375,7 +441,21 @@ namespace NetworkConditionSimulator
                 {
                     if (_delayQueue.TryDequeue(out packet))
                     {
-                        SendPacket(packet.Buffer, packet.Length, ref packet.Address);
+                        IntPtr currentHandle;
+                        _handleLock.EnterReadLock();
+                        try
+                        {
+                            currentHandle = _handle;
+                        }
+                        finally
+                        {
+                            _handleLock.ExitReadLock();
+                        }
+
+                        if (currentHandle != IntPtr.Zero)
+                        {
+                            SendPacket(currentHandle, packet.Buffer, packet.Length, ref packet.Address);
+                        }
                     }
                 }
 
@@ -531,19 +611,19 @@ namespace NetworkConditionSimulator
             return Math.Max(0, totalDelay);
         }
 
-        private void SendPacket(IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
+        private void SendPacket(IntPtr handle, IntPtr buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
             WinDivertHelperCalcChecksums(buffer, length, ref addr, 0);
 
             uint writeLen = 0;
-            bool success = WinDivertSend(_handle, buffer, length, ref addr, out writeLen);
+            bool success = WinDivertSend(handle, buffer, length, ref addr, out writeLen);
             if (!success)
             {
                 PacketsSentFailed++;
             }
         }
 
-        private void SendPacket(byte[] buffer, uint length, ref WINDIVERT_ADDRESS addr)
+        private void SendPacket(IntPtr handle, byte[] buffer, uint length, ref WINDIVERT_ADDRESS addr)
         {
             IntPtr unmanagedBuffer = Marshal.AllocHGlobal((int)length);
             try
@@ -553,7 +633,7 @@ namespace NetworkConditionSimulator
                 WinDivertHelperCalcChecksums(unmanagedBuffer, length, ref addr, 0);
 
                 uint writeLen = 0;
-                bool success = WinDivertSend(_handle, unmanagedBuffer, length, ref addr, out writeLen);
+                bool success = WinDivertSend(handle, unmanagedBuffer, length, ref addr, out writeLen);
                 if (!success)
                 {
                     PacketsSentFailed++;
@@ -594,6 +674,7 @@ namespace NetworkConditionSimulator
         {
             Stop();
             _cts.Dispose();
+            _handleLock.Dispose();
 
             try
             {
