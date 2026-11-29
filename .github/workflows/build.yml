@@ -18,7 +18,10 @@ jobs:
   build:
     name: Build Windows x64
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
       - name: Checkout repository
@@ -30,24 +33,32 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Download WinDivert binaries
-        shell: pwsh
         run: |
+          Write-Host "Downloading WinDivert..." -ForegroundColor Cyan
           $url = "https://github.com/basil00/Divert/releases/download/v2.2.0/WinDivert-2.2.0.zip"
           $zip = "WinDivert.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+            Write-Host "Downloaded $(Get-Item $zip).Length bytes" -ForegroundColor Green
+          } catch {
+            Write-Host "Download failed: $_" -ForegroundColor Red
+            throw
+          }
+
           Expand-Archive -Path $zip -DestinationPath . -Force
           Move-Item -Path "WinDivert/x64/WinDivert.dll" -Destination "WinDivert.dll" -Force
           Move-Item -Path "WinDivert/x64/WinDivert64.sys" -Destination "WinDivert64.sys" -Force
           Remove-Item -Path $zip -Force
           Remove-Item -Path "WinDivert" -Recurse -Force
-          Write-Host "WinDivert.dll: $(Test-Path WinDivert.dll)"
-          Write-Host "WinDivert64.sys: $(Test-Path WinDivert64.sys)"
+
+          if (Test-Path "WinDivert.dll") { Write-Host "WinDivert.dll: OK" -ForegroundColor Green } else { Write-Host "WinDivert.dll: MISSING" -ForegroundColor Red; exit 1 }
+          if (Test-Path "WinDivert64.sys") { Write-Host "WinDivert64.sys: OK" -ForegroundColor Green } else { Write-Host "WinDivert64.sys: MISSING" -ForegroundColor Red; exit 1 }
 
       - name: Restore dependencies
-        run: dotnet restore NetworkConditionSimulator.csproj
+        run: dotnet restore NetworkConditionSimulator.csproj -v n
 
       - name: Build Release x64
-        run: dotnet build NetworkConditionSimulator.csproj -c Release -r win-x64 --no-restore -p:PlatformTarget=x64
+        run: dotnet build NetworkConditionSimulator.csproj -c Release -r win-x64 --no-restore -p:PlatformTarget=x64 -v n
 
       - name: Publish single-file executable
         run: |
@@ -58,14 +69,15 @@ jobs:
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
-            -o ./publish
+            -o ./publish `
+            -v n
 
       - name: Copy WinDivert files to publish
-        shell: pwsh
         run: |
           Copy-Item WinDivert.dll ./publish/ -Force
           Copy-Item WinDivert64.sys ./publish/ -Force
-          ls ./publish/
+          Write-Host "Publish folder contents:"
+          Get-ChildItem ./publish/ | Format-Table Name, Length -AutoSize
 
       - name: Upload artifact (exe only)
         uses: actions/upload-artifact@v4
@@ -96,7 +108,7 @@ jobs:
           path: ./release
 
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Network Condition Simulator v${{ github.run_number }}
