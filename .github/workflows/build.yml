@@ -3,10 +3,16 @@ name: Build Network Condition Simulator
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch:  # Manual trigger from Actions tab
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create GitHub Release with download link'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -22,6 +28,20 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+
+      - name: Download WinDivert binaries
+        shell: pwsh
+        run: |
+          $url = "https://github.com/basil00/Divert/releases/download/v2.2.0/WinDivert-2.2.0.zip"
+          $zip = "WinDivert.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath . -Force
+          Move-Item -Path "WinDivert/x64/WinDivert.dll" -Destination "WinDivert.dll" -Force
+          Move-Item -Path "WinDivert/x64/WinDivert64.sys" -Destination "WinDivert64.sys" -Force
+          Remove-Item -Path $zip -Force
+          Remove-Item -Path "WinDivert" -Recurse -Force
+          Write-Host "WinDivert.dll: $(Test-Path WinDivert.dll)"
+          Write-Host "WinDivert64.sys: $(Test-Path WinDivert64.sys)"
 
       - name: Restore dependencies
         run: dotnet restore NetworkConditionSimulator.csproj
@@ -40,21 +60,21 @@ jobs:
             -p:EnableCompressionInSingleFile=true `
             -o ./publish
 
-      - name: Verify WinDivert files included
+      - name: Copy WinDivert files to publish
+        shell: pwsh
         run: |
-          ls -la ./publish/
-          echo "Checking for WinDivert..."
-          if (Test-Path "./publish/WinDivert.dll") { echo "WinDivert.dll: OK" } else { echo "WinDivert.dll: MISSING" }
-          if (Test-Path "./publish/WinDivert64.sys") { echo "WinDivert64.sys: OK" } else { echo "WinDivert64.sys: MISSING" }
+          Copy-Item WinDivert.dll ./publish/ -Force
+          Copy-Item WinDivert64.sys ./publish/ -Force
+          ls ./publish/
 
-      - name: Upload artifact
+      - name: Upload artifact (exe only)
         uses: actions/upload-artifact@v4
         with:
           name: NetworkConditionSimulator-win-x64
           path: ./publish/NetworkConditionSimulator.exe
           retention-days: 30
 
-      - name: Upload full publish folder (with WinDivert driver)
+      - name: Upload artifact (full with driver)
         uses: actions/upload-artifact@v4
         with:
           name: NetworkConditionSimulator-full-win-x64
@@ -72,7 +92,7 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: NetworkConditionSimulator-win-x64
+          name: NetworkConditionSimulator-full-win-x64
           path: ./release
 
       - name: Create Release
@@ -83,9 +103,19 @@ jobs:
           body: |
             Automated build #${{ github.run_number }}
 
-            **Download:** `NetworkConditionSimulator.exe` (self-contained, includes WinDivert)
+            **Download:** `NetworkConditionSimulator.exe` (self-contained, includes WinDivert driver)
 
             **Requirements:** Windows 10/11 x64, Run as Administrator
-          files: ./release/NetworkConditionSimulator.exe
+
+            **Features:**
+            - Latency injection (0-5000ms)
+            - Jitter (±0-5000ms)
+            - Packet loss (0-100%)
+            - Packet corruption (0-100%)
+            - Connection interruption cycles
+            - Emergency network restore
+            - Real-time packet monitoring
+            - Auto game port detection
+          files: ./release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

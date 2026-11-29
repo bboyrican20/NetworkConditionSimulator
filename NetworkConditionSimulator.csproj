@@ -17,16 +17,24 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />
-    <PackageReference Include="WinDivert" Version="1.3.0" />
   </ItemGroup>
 
+  <!-- WinDivert binaries downloaded at build time -->
   <ItemGroup>
     <None Update="WinDivert.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
     </None>
     <None Update="WinDivert64.sys">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
     </None>
   </ItemGroup>
+
+  <!-- Download WinDivert before build -->
+  <Target Name="DownloadWinDivert" BeforeTargets="Build" Condition="!Exists('WinDivert.dll') Or !Exists('WinDivert64.sys')">
+    <Message Importance="high" Text="Downloading WinDivert binaries..." />
+    <Exec Command="powershell -Command "$url = 'https://github.com/basil00/Divert/releases/download/v2.2.0/WinDivert-2.2.0.zip'; $out = 'WinDivert.zip'; Invoke-WebRequest -Uri $url -OutFile $out; Expand-Archive -Path $out -DestinationPath . -Force; Move-Item -Path 'WinDivert/x64/WinDivert.dll' -Destination 'WinDivert.dll' -Force; Move-Item -Path 'WinDivert/x64/WinDivert64.sys' -Destination 'WinDivert64.sys' -Force; Remove-Item -Path 'WinDivert.zip' -Force; Remove-Item -Path 'WinDivert' -Recurse -Force"" />
+  </Target>
 
 </Project>
