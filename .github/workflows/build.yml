@@ -35,24 +35,41 @@ jobs:
       - name: Download WinDivert binaries
         run: |
           Write-Host "Downloading WinDivert..." -ForegroundColor Cyan
-          $url = "https://github.com/basil00/Divert/releases/download/v2.2.0/WinDivert-2.2.0.zip"
+          # Official WinDivert repo: basil00/WinDivert
+          $version = "2.2.0"
+          $url = "https://github.com/basil00/WinDivert/releases/download/v$version/WinDivert-$version.zip"
           $zip = "WinDivert.zip"
           try {
+            Write-Host "URL: $url"
             Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
             Write-Host "Downloaded $(Get-Item $zip).Length bytes" -ForegroundColor Green
           } catch {
             Write-Host "Download failed: $_" -ForegroundColor Red
-            throw
+            Write-Host "Trying SourceForge mirror..." -ForegroundColor Yellow
+            $sfUrl = "https://sourceforge.net/projects/divert.mirror/files/WinDivert-$version.zip/download"
+            try {
+              Invoke-WebRequest -Uri $sfUrl -OutFile $zip -UseBasicParsing
+              Write-Host "Downloaded from SourceForge: $(Get-Item $zip).Length bytes" -ForegroundColor Green
+            } catch {
+              Write-Host "SourceForge also failed: $_" -ForegroundColor Red
+              throw
+            }
           }
 
           Expand-Archive -Path $zip -DestinationPath . -Force
-          Move-Item -Path "WinDivert/x64/WinDivert.dll" -Destination "WinDivert.dll" -Force
-          Move-Item -Path "WinDivert/x64/WinDivert64.sys" -Destination "WinDivert64.sys" -Force
-          Remove-Item -Path $zip -Force
-          Remove-Item -Path "WinDivert" -Recurse -Force
 
-          if (Test-Path "WinDivert.dll") { Write-Host "WinDivert.dll: OK" -ForegroundColor Green } else { Write-Host "WinDivert.dll: MISSING" -ForegroundColor Red; exit 1 }
-          if (Test-Path "WinDivert64.sys") { Write-Host "WinDivert64.sys: OK" -ForegroundColor Green } else { Write-Host "WinDivert64.sys: MISSING" -ForegroundColor Red; exit 1 }
+          # Find the x64 files (structure may vary)
+          $dll = Get-ChildItem -Recurse -Filter "WinDivert.dll" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          $sys = Get-ChildItem -Recurse -Filter "WinDivert64.sys" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+
+          if ($dll) { Move-Item $dll.FullName -Destination "WinDivert.dll" -Force; Write-Host "WinDivert.dll: OK" -ForegroundColor Green }
+          else { Write-Host "WinDivert.dll: NOT FOUND" -ForegroundColor Red; Get-ChildItem -Recurse -Filter "*.dll" | Format-Table FullName; exit 1 }
+
+          if ($sys) { Move-Item $sys.FullName -Destination "WinDivert64.sys" -Force; Write-Host "WinDivert64.sys: OK" -ForegroundColor Green }
+          else { Write-Host "WinDivert64.sys: NOT FOUND" -ForegroundColor Red; Get-ChildItem -Recurse -Filter "*.sys" | Format-Table FullName; exit 1 }
+
+          Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path "WinDivert*" -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Restore dependencies
         run: dotnet restore NetworkConditionSimulator.csproj -v n
