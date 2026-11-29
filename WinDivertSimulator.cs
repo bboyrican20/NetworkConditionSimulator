@@ -300,12 +300,10 @@ namespace NetworkConditionSimulator
                         continue;
                     }
 
-                    bool corrupted = false;
                     if (ShouldCorruptPacket())
                     {
                         CorruptPacket(buffer, readLen);
                         PacketsCorrupted++;
-                        corrupted = true;
                     }
 
                     int delay = CalculateDelay();
@@ -575,7 +573,7 @@ namespace NetworkConditionSimulator
             try
             {
                 // Wait longer for tasks to complete on heavy load
-                Task.WaitAll(_processingTask, _releaseTask, _interruptTask, TimeSpan.FromSeconds(5));
+                Task.WaitAll(new[] { _processingTask, _releaseTask, _interruptTask }, TimeSpan.FromSeconds(5));
             }
             catch { }
         }
