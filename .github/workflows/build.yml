@@ -38,11 +38,11 @@ jobs:
           $version = "2.2.0"
           $zip = "WinDivert.zip"
 
-          # Try GitHub releases first (correct repo: basil00/WinDivert)
+          # Try GitHub releases (basil00/WinDivert repo)
           $urls = @(
             "https://github.com/basil00/WinDivert/releases/download/v$version/WinDivert-$version.zip",
-            # SourceForge direct download (bypass mirror page)
-            "https://sourceforge.net/projects/divert.mirror/files/WinDivert-$version.zip/download?use_mirror=auto&r=https%3A%2F%2Fsourceforge.net%2Fprojects%2Fdivert.mirror%2Ffiles%2F"
+            # SourceForge mirror
+            "https://sourceforge.net/projects/divert.mirror/files/WinDivert-$version.zip/download"
           )
 
           $success = $false
@@ -53,14 +53,14 @@ jobs:
               $size = (Get-Item $zip).Length
               Write-Host "Downloaded $size bytes" -ForegroundColor Green
 
-              # Verify it's actually a zip (not HTML)
-              $header = Get-Content -Path $zip -TotalCount 4 -Raw -Encoding Byte
-              if ($header[0] -eq 0x50 -and $header[1] -eq 0x4B) {  # PK header
+              # Verify it's actually a ZIP (check PK magic bytes)
+              $bytes = [System.IO.File]::ReadAllBytes($zip)
+              if ($bytes.Length -ge 2 -and $bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B) {
                 Write-Host "Valid ZIP file detected" -ForegroundColor Green
                 $success = $true
                 break
               } else {
-                Write-Host "Not a ZIP file (likely HTML), trying next..." -ForegroundColor Yellow
+                Write-Host "Not a ZIP file (likely HTML page), trying next..." -ForegroundColor Yellow
                 Remove-Item $zip -Force -ErrorAction SilentlyContinue
               }
             } catch {
