@@ -35,38 +35,72 @@ jobs:
       - name: Download WinDivert binaries
         run: |
           Write-Host "Downloading WinDivert..." -ForegroundColor Cyan
-          # Official WinDivert repo: basil00/WinDivert
           $version = "2.2.0"
-          $url = "https://github.com/basil00/WinDivert/releases/download/v$version/WinDivert-$version.zip"
           $zip = "WinDivert.zip"
-          try {
-            Write-Host "URL: $url"
-            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-            Write-Host "Downloaded $(Get-Item $zip).Length bytes" -ForegroundColor Green
-          } catch {
-            Write-Host "Download failed: $_" -ForegroundColor Red
-            Write-Host "Trying SourceForge mirror..." -ForegroundColor Yellow
-            $sfUrl = "https://sourceforge.net/projects/divert.mirror/files/WinDivert-$version.zip/download"
+
+          # Try GitHub releases first (correct repo: basil00/WinDivert)
+          $urls = @(
+            "https://github.com/basil00/WinDivert/releases/download/v$version/WinDivert-$version.zip",
+            # SourceForge direct download (bypass mirror page)
+            "https://sourceforge.net/projects/divert.mirror/files/WinDivert-$version.zip/download?use_mirror=auto&r=https%3A%2F%2Fsourceforge.net%2Fprojects%2Fdivert.mirror%2Ffiles%2F"
+          )
+
+          $success = $false
+          foreach ($url in $urls) {
             try {
-              Invoke-WebRequest -Uri $sfUrl -OutFile $zip -UseBasicParsing
-              Write-Host "Downloaded from SourceForge: $(Get-Item $zip).Length bytes" -ForegroundColor Green
+              Write-Host "Trying: $url" -ForegroundColor Yellow
+              Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -MaximumRedirection 5
+              $size = (Get-Item $zip).Length
+              Write-Host "Downloaded $size bytes" -ForegroundColor Green
+
+              # Verify it's actually a zip (not HTML)
+              $header = Get-Content -Path $zip -TotalCount 4 -Raw -Encoding Byte
+              if ($header[0] -eq 0x50 -and $header[1] -eq 0x4B) {  # PK header
+                Write-Host "Valid ZIP file detected" -ForegroundColor Green
+                $success = $true
+                break
+              } else {
+                Write-Host "Not a ZIP file (likely HTML), trying next..." -ForegroundColor Yellow
+                Remove-Item $zip -Force -ErrorAction SilentlyContinue
+              }
             } catch {
-              Write-Host "SourceForge also failed: $_" -ForegroundColor Red
-              throw
+              Write-Host "Failed: $_" -ForegroundColor Red
+              Remove-Item $zip -Force -ErrorAction SilentlyContinue
             }
           }
 
+          if (-not $success) {
+            Write-Host "All download sources failed" -ForegroundColor Red
+            exit 1
+          }
+
+          # Extract
           Expand-Archive -Path $zip -DestinationPath . -Force
 
-          # Find the x64 files (structure may vary)
-          $dll = Get-ChildItem -Recurse -Filter "WinDivert.dll" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
-          $sys = Get-ChildItem -Recurse -Filter "WinDivert64.sys" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          # Find x64 files (recursive search)
+          $dll = Get-ChildItem -Recurse -Filter "WinDivert.dll" | Where-Object { $_.FullName -match "x64|amd64" } | Select-Object -First 1
+          $sys = Get-ChildItem -Recurse -Filter "WinDivert64.sys" | Where-Object { $_.FullName -match "x64|amd64" } | Select-Object -First 1
 
-          if ($dll) { Move-Item $dll.FullName -Destination "WinDivert.dll" -Force; Write-Host "WinDivert.dll: OK" -ForegroundColor Green }
-          else { Write-Host "WinDivert.dll: NOT FOUND" -ForegroundColor Red; Get-ChildItem -Recurse -Filter "*.dll" | Format-Table FullName; exit 1 }
+          if (-not $dll) { $dll = Get-ChildItem -Recurse -Filter "WinDivert.dll" | Select-Object -First 1 }
+          if (-not $sys) { $sys = Get-ChildItem -Recurse -Filter "WinDivert64.sys" | Select-Object -First 1 }
 
-          if ($sys) { Move-Item $sys.FullName -Destination "WinDivert64.sys" -Force; Write-Host "WinDivert64.sys: OK" -ForegroundColor Green }
-          else { Write-Host "WinDivert64.sys: NOT FOUND" -ForegroundColor Red; Get-ChildItem -Recurse -Filter "*.sys" | Format-Table FullName; exit 1 }
+          if ($dll) {
+            Move-Item $dll.FullName -Destination "WinDivert.dll" -Force
+            Write-Host "WinDivert.dll: OK ($(Get-Item WinDivert.dll).Length bytes)" -ForegroundColor Green
+          } else {
+            Write-Host "WinDivert.dll: NOT FOUND" -ForegroundColor Red
+            Get-ChildItem -Recurse -Filter "*.dll" | Format-Table FullName
+            exit 1
+          }
+
+          if ($sys) {
+            Move-Item $sys.FullName -Destination "WinDivert64.sys" -Force
+            Write-Host "WinDivert64.sys: OK ($(Get-Item WinDivert64.sys).Length bytes)" -ForegroundColor Green
+          } else {
+            Write-Host "WinDivert64.sys: NOT FOUND" -ForegroundColor Red
+            Get-ChildItem -Recurse -Filter "*.sys" | Format-Table FullName
+            exit 1
+          }
 
           Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue
           Remove-Item -Path "WinDivert*" -Recurse -Force -ErrorAction SilentlyContinue
