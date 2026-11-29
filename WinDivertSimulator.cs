@@ -113,6 +113,9 @@ namespace NetworkConditionSimulator
         private readonly Random _random = new();
         private long _packetSequence = 0;
 
+        // Disposed flag for proper IDisposable pattern
+        private bool _disposed = false;
+
         // Interruption state machine (time-driven, not per-packet)
         private volatile bool _isInterrupting = false;
         private DateTime _interruptWindowEnd = DateTime.MinValue;
@@ -162,6 +165,8 @@ namespace NetworkConditionSimulator
 
         public bool Start()
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(WinDivertSimulator));
+
             _handleLock.EnterWriteLock();
             try
             {
@@ -210,6 +215,8 @@ namespace NetworkConditionSimulator
 
         public void Stop()
         {
+            if (_disposed) return; // Idempotent
+
             _cts.Cancel();
 
             _handleLock.EnterWriteLock();
@@ -237,6 +244,26 @@ namespace NetworkConditionSimulator
 
         public void UpdateConfig(SimulatorConfig config)
         {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+            if (_disposed) throw new ObjectDisposedException(nameof(WinDivertSimulator));
+
+            // Validate config values
+            if (config.LatencyMs < 0 || config.LatencyMs > 5000)
+                throw new ArgumentOutOfRangeException(nameof(config.LatencyMs), "Latency must be 0-5000ms");
+            if (config.JitterMs < 0 || config.JitterMs > config.LatencyMs)
+                throw new ArgumentOutOfRangeException(nameof(config.JitterMs), "Jitter must be 0-Latency");
+            if (config.PacketLossPercent < 0 || config.PacketLossPercent > 100)
+                throw new ArgumentOutOfRangeException(nameof(config.PacketLossPercent), "Packet loss must be 0-100%");
+            if (config.CorruptionPercent < 0 || config.CorruptionPercent > 100)
+                throw new ArgumentOutOfRangeException(nameof(config.CorruptionPercent), "Corruption must be 0-100%");
+            if (config.InterruptConnection)
+            {
+                if (config.InterruptIntervalMs < 1000 || config.InterruptIntervalMs > 300000)
+                    throw new ArgumentOutOfRangeException(nameof(config.InterruptIntervalMs), "Interval must be 1-300s");
+                if (config.InterruptDurationMs < 100 || config.InterruptDurationMs > config.InterruptIntervalMs)
+                    throw new ArgumentOutOfRangeException(nameof(config.InterruptDurationMs), "Duration must be 100ms-Interval");
+            }
+
             lock (_config)
             {
                 _config.LatencyMs = config.LatencyMs;
@@ -251,6 +278,9 @@ namespace NetworkConditionSimulator
 
         public void SetFilter(string filter)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(WinDivertSimulator));
+            if (string.IsNullOrWhiteSpace(filter)) throw new ArgumentException("Filter cannot be empty", nameof(filter));
+
             lock (_config)
             {
                 if (_config.Filter == filter) return;
@@ -277,11 +307,19 @@ namespace NetworkConditionSimulator
 
         private void RestartWithNewFilter(string filter)
         {
+            if (_disposed) return;
+
             _handleLock.EnterWriteLock();
             try
             {
                 try
                 {
+                    if (string.IsNullOrWhiteSpace(filter))
+                    {
+                        Log("RestartWithNewFilter: filter is empty");
+                        return;
+                    }
+
                     Log($"Restarting WinDivert with new filter: {filter}");
 
                     // Cancel current tasks
@@ -769,18 +807,60 @@ namespace NetworkConditionSimulator
 
         public void Dispose()
         {
-            Stop();
-            _cts.Dispose();
-            _handleLock.Dispose();
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
 
-            try
+        protected virtual void Dispose(bool disposing)
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            if (disposing)
             {
-                // Wait longer for tasks to complete on heavy load
-                var tasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
-                if (tasks.Length > 0)
-                    Task.WaitAll(tasks, TimeSpan.FromSeconds(5));
+                // Stop the simulator (cancels tasks, closes handle, clears queue)
+                Stop();
+
+                // Dispose managed resources
+                try
+                {
+                    _cts?.Dispose();
+                }
+                catch { }
+
+                try
+                {
+                    _handleLock?.Dispose();
+                }
+                catch { }
+
+                // Wait for tasks to complete
+                try
+                {
+                    var tasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
+                    if (tasks.Length > 0)
+                        Task.WaitAll(tasks, TimeSpan.FromSeconds(5));
+                }
+                catch { }
             }
-            catch { }
+            else
+            {
+                // Finalizer path - minimal cleanup without waiting
+                try
+                {
+                    if (_handle != IntPtr.Zero)
+                    {
+                        WinDivertClose(_handle);
+                        _handle = IntPtr.Zero;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        ~WinDivertSimulator()
+        {
+            Dispose(false);
         }
 
         #endregion
