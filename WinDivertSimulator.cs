@@ -783,10 +783,18 @@ namespace NetworkConditionSimulator
     public static class GamePortDetector
     {
         /// <summary>
-        /// Detects ports used by a specific process.
-        /// Returns a PortDetectionResult with details about matches.
+        /// Detects ports used by a specific process (simple API returning all ports).
         /// </summary>
-        public static PortDetectionResult DetectGamePorts(string processName = "ROB RUN")
+        public static List<int> DetectGamePorts(string processName = "ROB RUN")
+        {
+            var result = DetectGamePortsDetailed(processName);
+            return result.AllPorts;
+        }
+
+        /// <summary>
+        /// Detects ports used by a specific process with detailed results.
+        /// </summary>
+        public static PortDetectionResult DetectGamePortsDetailed(string processName = "ROB RUN")
         {
             var result = new PortDetectionResult { ProcessName = processName };
 
