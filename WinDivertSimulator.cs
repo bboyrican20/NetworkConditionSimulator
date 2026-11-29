@@ -100,7 +100,7 @@ namespace NetworkConditionSimulator
 
         private readonly SimulatorConfig _config;
         private IntPtr _handle = IntPtr.Zero;
-        private readonly CancellationTokenSource _cts = new();
+        private CancellationTokenSource _cts = new();
         private Task? _processingTask;
         private Task? _releaseTask;
         private Task? _interruptTask;
