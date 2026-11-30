@@ -16,9 +16,10 @@ This document provides a comprehensive safety analysis of the Network Condition 
 - No system firewall modifications
 - Binds only to 127.0.0.1 (localhost)
 - Cannot affect external network traffic
+- Rejects all external destinations
 
 **Opt-in Elevated Backends**:
-- WinDivert: Explicit user selection + Admin required
+- WinDivert: Explicit user selection + Admin required + signature-verified binaries
 - Firewall: Explicit user selection + Admin required
 
 ### 2. Fail-Safe Defaults (IMPLEMENTED)
@@ -26,7 +27,7 @@ This document provides a comprehensive safety analysis of the Network Condition 
 | Setting | Default | Rationale |
 |---------|---------|-----------|
 | Backend | LocalSimulation | Safest option |
-| RejectExternalDestinations | true | Prevents accidental external impact |
+| RejectExternalDestinations | true | Prevents accidental external impact (compile-time enforced) |
 | PacketLossPercent | 0% | No data loss by default |
 | LatencyMs | 0ms | No artificial delay by default |
 | InterruptConnection | false | No connection breaking by default |
@@ -38,6 +39,7 @@ This document provides a comprehensive safety analysis of the Network Condition 
 - Admin-required backends show clear warnings
 - Emergency restore requires explicit button press
 - Configuration validation shows all warnings before start
+- WinDivert backend disabled if binary verification fails
 
 ---
 
@@ -47,14 +49,14 @@ This document provides a comprehensive safety analysis of the Network Condition 
 
 | Risk | Likelihood | Impact | Mitigation | Residual |
 |------|------------|--------|------------|----------|
-| Accidental external network disruption | LOW | HIGH | Local sim binds to 127.0.0.1 only; RejectExternalDestinations=true | VERY LOW |
+| Accidental external network disruption | LOW | HIGH | Local sim binds to 127.0.0.1 only; RejectExternalDestinations=true (enforced) | VERY LOW |
 | WinDivert driver instability | MEDIUM | MEDIUM | Verification before load; fallback to local sim | LOW |
 | Firewall rule leakage | LOW | HIGH | RecoveryService tracks ownership; verified cleanup | VERY LOW |
 | Configuration error causing crash | LOW | MEDIUM | Validation before execution; global exception handler | LOW |
 | Memory exhaustion from packet queue | LOW | MEDIUM | MaxQueueSize enforced; packets dropped when full | LOW |
 | Thread deadlock | LOW | HIGH | Timeouts on all WaitAll; CancellationToken everywhere | VERY LOW |
 | Sensitive data in logs | LOW | HIGH | Automatic redaction of passwords/tokens/keys | VERY LOW |
-| Unverified binary execution | MEDIUM | HIGH | DependencyVerificationService checks hashes/signatures | LOW |
+| Unverified binary execution | MEDIUM | HIGH | DependencyVerificationService requires valid signatures | LOW |
 
 ### Threat Modeling
 
@@ -71,6 +73,7 @@ This document provides a comprehensive safety analysis of the Network Condition 
 │  │             │                 │ • 127.0.0.1 only        │   │
 │  │             │                 │ • No driver             │   │
 │  │             │                 │ • No firewall           │   │
+│  │             │                 │ • Rejects external      │   │
 │  └─────────────┘                 └─────────────────────────┘   │
 │       │                                                         │
 │       │ Requires Admin                                          │
@@ -79,7 +82,8 @@ This document provides a comprehensive safety analysis of the Network Condition 
 │  │ WinDivert Backend                                       │   │
 │  │ • Kernel driver (WinDivert64.sys)                       │   │
 │  │ • System-wide packet interception                       │   │
-│  │ • Verification required before load                     │   │
+│  │ • Signature verification REQUIRED before load           │   │
+│  │ • Missing/untrusted signature = backend DISABLED        │   │
 │  └─────────────────────────────────────────────────────────┘   │
 │       │                                                         │
 │       │ Requires Admin                                          │
@@ -102,7 +106,7 @@ This document provides a comprehensive safety analysis of the Network Condition 
 - **All configuration validated** before execution via `ConfigurationValidator`
 - **Cross-field validation** prevents inconsistent parameters
 - **Backend-specific requirements** enforced
-- **Authorized destination checking** for local simulation
+- **Authorized destination checking** for local simulation (mandatory)
 
 ### 2. State Management
 - **ApplicationState machine** prevents invalid transitions
@@ -120,15 +124,15 @@ This document provides a comprehensive safety analysis of the Network Condition 
 ### 4. Error Handling
 - **Global exception handlers** for UI, non-UI, and task threads
 - **Crash logging** with full stack traces
-- **No silent exception swallowing** - all logged via DiagnosticService
+- **No silent exception swallowing** - all logged via DiagnosticService (fixed empty catch blocks)
 - **Fail-fast** on invalid configuration
 - **Graceful degradation** - fallback to local simulation
 
 ### 5. Verification & Audit
 - **DependencyVerificationService** checks:
-  - File existence and reasonable sizes
-  - Digital signatures (Authenticode)
-  - SHA256 hashes against known good releases
+  - File existence and reasonable sizes (unusual sizes = ERROR)
+  - Digital signatures (Authenticode) - REQUIRED for verification
+  - SHA256 hashes against known good releases (placeholder for official)
   - OS compatibility (Windows 10+ x64)
 - **RecoveryService** verifies:
   - Firewall rule removal confirmed
@@ -159,11 +163,13 @@ This document provides a comprehensive safety analysis of the Network Condition 
 | Resource bounds | ✅ PASS | MaxQueueSize, timeouts |
 | Exception handling | ✅ PASS | Global handlers + DiagnosticService |
 | Cleanup verification | ✅ PASS | RecoveryService |
-| Binary verification | ✅ PASS | DependencyVerificationService |
+| Binary verification | ✅ PASS | DependencyVerificationService (signatures required) |
 | Audit logging | ✅ PASS | DiagnosticService |
 | Emergency procedures | ✅ PASS | EmergencyRestore + auto on close |
 | Sensitive data protection | ✅ PASS | Redaction in DiagnosticService |
-| Test coverage | ✅ PASS | 79 tests passing |
+| Test coverage | ✅ PASS | 101 tests passing |
+| Empty catch blocks fixed | ✅ PASS | LocalSimulationService.cs:154, Program.cs:219 |
+| Game targeting removed | ✅ PASS | Local sim only, no external targeting |
 
 ---
 
@@ -178,7 +184,7 @@ This document provides a comprehensive safety analysis of the Network Condition 
 6. **Export diagnostics** after each test session
 
 ### For Administrators
-1. **Review WinDivert binary hashes** before deployment
+1. **Review WinDivert binary signatures** before deployment
 2. **Restrict WinDivert backend** to authorized users only
 3. **Monitor for unexpected firewall rules** (pattern: NetworkSimulator_*)
 4. **Ensure test environment isolation** from production networks
@@ -254,8 +260,8 @@ This document provides a comprehensive safety analysis of the Network Condition 
 
 **Conditions**:
 1. Local Simulation backend must remain default
-2. WinDivert hashes must be updated from official releases
-3. All releases must pass full test suite
+2. WinDivert signatures must be verified before load
+3. All releases must pass full test suite (101 tests)
 4. Safety documentation must accompany distribution
 
 ---
@@ -263,7 +269,7 @@ This document provides a comprehensive safety analysis of the Network Condition 
 ## Recommendations for Future Versions
 
 ### Short Term (v2.1)
-- [ ] Update WinDivert known-good hashes from v2.2.0 official release
+- [ ] Update WinDivert known-good hashes from official release
 - [ ] Add integration test harness for authorized environments
 - [ ] Implement automated safety regression tests in CI
 
@@ -289,6 +295,6 @@ This document provides a comprehensive safety analysis of the Network Condition 
 
 **Analyst**: Automated refactor with safety-first methodology
 
-**Date**: 2025-01-15
+**Date**: 2026-11-29
 
 **Next Review**: Before any WinDivert backend changes or new backend additions

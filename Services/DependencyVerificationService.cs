@@ -13,6 +13,7 @@ namespace NetworkConditionSimulator.Services
     /// Checks file existence, versions, signatures, and OS compatibility.
     /// NOTE: SHA256 hash verification against known good values is NOT implemented.
     /// Users must verify hashes manually from official WinDivert releases.
+    /// Unverified binaries will NOT be marked as verified.
     /// </summary>
     public static class DependencyVerificationService
     {
@@ -51,17 +52,19 @@ namespace NetworkConditionSimulator.Services
             // If files are missing, no point continuing
             if (result.Errors.Count > 0)
             {
+                result.IsVerified = false;
                 return result;
             }
 
             // Verify file sizes (basic sanity check)
             VerifyFileSizes(dllPath, sysPath, result);
 
-            // Verify digital signatures
+            // Verify digital signatures - failure means NOT verified
             VerifySignatures(dllPath, sysPath, result);
 
-            // Final determination
-            result.IsVerified = result.Errors.Count == 0;
+            // Final determination: must have zero errors AND valid signatures
+            result.IsVerified = result.Errors.Count == 0 &&
+                               result.Warnings.Count(w => w.Contains("signature") || w.Contains("publisher")) == 0;
 
             return result;
         }
@@ -104,6 +107,7 @@ namespace NetworkConditionSimulator.Services
 
         /// <summary>
         /// Verifies digital signatures using Windows Authenticode.
+        /// Missing or untrusted signatures result in verification failure.
         /// </summary>
         private static void VerifySignatures(string dllPath, string sysPath, DependencyVerificationResult result)
         {
@@ -117,12 +121,12 @@ namespace NetworkConditionSimulator.Services
                     result.AddInfo($"WinDivert.dll: Signed by {dllSig.Publisher}");
                     if (!IsTrustedPublisher(dllSig.Publisher))
                     {
-                        result.AddWarning($"WinDivert.dll: Publisher not in trusted list: {dllSig.Publisher}");
+                        result.AddError($"WinDivert.dll: Publisher not in trusted list: {dllSig.Publisher}");
                     }
                 }
                 else
                 {
-                    result.AddWarning("WinDivert.dll: No digital signature found");
+                    result.AddError("WinDivert.dll: No digital signature found - verification failed");
                 }
 
                 if (sysSig.IsSigned)
@@ -130,17 +134,17 @@ namespace NetworkConditionSimulator.Services
                     result.AddInfo($"WinDivert64.sys: Signed by {sysSig.Publisher}");
                     if (!IsTrustedPublisher(sysSig.Publisher))
                     {
-                        result.AddWarning($"WinDivert64.sys: Publisher not in trusted list: {sysSig.Publisher}");
+                        result.AddError($"WinDivert64.sys: Publisher not in trusted list: {sysSig.Publisher}");
                     }
                 }
                 else
                 {
-                    result.AddWarning("WinDivert64.sys: No digital signature found (driver may be test-signed)");
+                    result.AddError("WinDivert64.sys: No digital signature found - verification failed");
                 }
             }
             catch (Exception ex)
             {
-                result.AddWarning($"Signature verification failed: {ex.Message}");
+                result.AddError($"Signature verification failed: {ex.Message}");
             }
         }
 
@@ -187,7 +191,7 @@ namespace NetworkConditionSimulator.Services
             }
             catch
             {
-                // Signature check failed - not critical
+                // Signature check failed - will be treated as unsigned
             }
 
             return info;

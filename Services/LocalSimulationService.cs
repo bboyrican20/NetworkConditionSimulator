@@ -151,7 +151,24 @@ namespace NetworkConditionSimulator.Services
             var tasks = new[] { _serverTask, _udpTask }.Where(t => t != null).ToArray();
             if (tasks.Length > 0)
             {
-                try { await Task.WhenAll(tasks.Cast<Task>().ToArray()).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+                try
+                {
+                    await Task.WhenAll(tasks.Cast<Task>().ToArray()).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected during shutdown
+                }
+                catch (TimeoutException)
+                {
+                    _diagnostics.Warning("LocalSimulationService", "Task wait timed out during shutdown");
+                    Log("WARNING: Some tasks did not complete within timeout");
+                }
+                catch (Exception ex)
+                {
+                    _diagnostics.Error("LocalSimulationService", "Error waiting for tasks to complete", exception: ex);
+                    Log($"ERROR: Waiting for tasks failed: {ex.Message}");
+                }
             }
 
             // Close server sockets

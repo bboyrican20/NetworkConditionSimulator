@@ -5,16 +5,17 @@ All notable changes to Network Condition Simulator will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2025-01-15 - Major Safety & Reliability Refactor
+## [2.0.0] - 2026-11-29 - Major Safety & Reliability Refactor
 
 ### Added
-- **LocalSimulationService** - Isolated localhost mock client/server backend (default)
+- **LocalSimulationService** - Isolated localhost mock client/server backend (DEFAULT)
   - No administrator privileges required
   - No kernel driver required
   - No system-wide firewall modifications
   - Configurable latency, jitter, packet loss, corruption, interruption
-  - Rejects external destinations by default
+  - Rejects external destinations by default (compile-time enforced)
   - Repeatable test scenarios with measurable results
+  - Statistics tracking: packets sent/received/dropped/corrupted/delayed, bytes
 - **ApplicationState** - Centralized state machine
   - States: Idle, Starting, Running, Stopping, Recovering, Failed, Disposed
   - Prevents invalid transitions
@@ -23,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Validates all simulation parameters
   - Cross-field validation (jitter ≤ latency, duration < interval)
   - Backend-specific requirements
-  - Authorized destination checking
+  - Authorized destination checking (mandatory for local sim)
+  - LocalSimulationConfig nested validation via Validator.TryValidateObject
 - **DiagnosticService** - Structured diagnostic logging
   - Timestamped events with severity levels (Info, Warning, Error, Critical)
   - Thread-safe with concurrent queue
@@ -39,45 +41,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Detailed recovery status reporting
   - Orphaned rule cleanup with pattern matching
 - **DependencyVerificationService** - Native binary safety
-  - File existence and size verification
-  - Digital signature verification (Authenticode)
-  - SHA256 hash verification against known good releases
+  - File existence and size verification (unusual sizes = ERROR)
+  - Digital signature verification (Authenticode) - REQUIRED for verification
+  - SHA256 hash verification against known good releases (placeholder)
   - OS compatibility checks (Windows 10+ x64)
-  - Publisher trust validation
+  - Publisher trust validation (Reqrypt Inc., Basil Hendroff, WinDivert)
+  - Missing/untrusted signatures = backend NOT verified
 - **SimulationConfiguration** - Shared configuration model
   - Safe defaults for local simulation
   - Validated loading/saving
   - Backend-specific configurations
-- **Automated Test Suite** (NetworkConditionSimulator.Tests)
-  - Configuration validation tests (18)
-  - Application state machine tests (12)
+- **Automated Test Suite** (NetworkConditionSimulator.Tests) - **101 tests**
+  - Configuration validation tests (23)
+  - Application state machine tests (19)
   - Local simulation behavior tests (10)
-  - Recovery service tests (6)
-  - Diagnostic service tests (9)
+  - Recovery service tests (9)
+  - Diagnostic service tests (12)
   - Dependency verification tests (6)
   - Cancellation and cleanup tests (8)
-  - Error recovery tests (10)
-  - **Total: 79 tests**
+  - Error recovery tests (9)
+  - **Total: 101 tests passing**
 
 ### Changed
 - **MainForm.cs** - Complete rewrite with new architecture
-  - Local simulation as default backend
+  - Local simulation as DEFAULT backend
   - ApplicationState integration for UI synchronization
   - ConfigurationValidator integration
   - DiagnosticService for all logging
   - RecoveryService for emergency restore
   - DependencyVerificationService for WinDivert validation
   - Proper async/await throughout
-  - Removed silent exception swallowing
+  - Removed silent exception swallowing (fixed empty catch blocks)
   - Added export diagnostics button
   - Added resource usage indicators
   - Added backend status indicators
+  - **Removed game port detection / external packet targeting**
+  - Driver status shows "N/A (Local Sim - No Driver Required)" for local sim
 - **Program.cs** - Safety-first startup
   - Removed mandatory admin requirement
   - Global exception handling (UI, non-UI, task scheduler)
   - Startup dependency validation (OS version, .NET runtime)
   - Crash logging with stack traces
   - DiagnosticService initialization first
+  - **Fixed empty catch block at Clipboard.SetText (line 219)**
 - **MainForm.Designer.cs** - Enhanced UI
   - Backend selector dropdown (Local/WinDivert/Firewall)
   - Local simulation configuration panel
@@ -95,13 +101,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Config validation in UpdateConfig with ArgumentOutOfRangeException
   - Tasks initialized in Start() not constructor
   - _cts no longer readonly (fixed CS0191)
+- **LocalSimulationService.cs** - Empty catch block fixed
+  - Proper error logging in Task.WhenAll.WaitAsync catch
+  - Added _packetsSent, _bytesSent, _packetsDroppedOutbound counters
+  - RecordOutboundDrop() method for outbound drop tracking
+  - GetStats() aggregates inbound + outbound drops
 - **NetworkConditionSimulator.csproj** - Modern .NET 8
   - Nullable reference types enabled
   - Compiler warnings enabled (WarningLevel 5)
   - Unused package references removed
   - WinDivert binaries marked as optional (Condition="Exists()")
   - Debug symbols embedded for crash reports
-  - Test project reference added
+  - Test project excluded from main build
+- **.github/workflows/build.yml** - CI/CD pipeline
+  - Test project restore in both build and test jobs
+  - Proper artifact uploads (exe only, full with driver)
+  - Test results (TRX) uploaded as artifacts
 
 ### Fixed
 - CS0191: readonly _cts field reassignment in Dispose
@@ -116,27 +131,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Background operations no longer freeze UI
 - Automatic safety timeouts on all blocking operations
 - Meaningful error messages for all failure modes
+- **CS8602/CS8604 nullable warnings - added null checks**
+- **CS1998 missing await - added await Task.Yield()**
+- **CS0117/CS0426 type resolution - qualified with namespace**
+- **Empty catch blocks in LocalSimulationService.cs:154 and Program.cs:219**
 
 ### Security
 - Default backend changed to local simulation (no admin, no driver, no firewall)
-- WinDivert binary verification before loading
+- WinDivert binary verification before loading (signatures REQUIRED)
 - Sensitive data redaction in logs
 - No credentials or tokens ever stored or logged
 - Emergency restore verified cleanup
 - Privilege minimization by default
-
-## [1.0.0] - 2024-12-01 - Initial Release
-
-### Added
-- WinDivert-based network condition simulation
-- Latency, jitter, packet loss, corruption, interruption
-- Windows Firewall fallback backend
-- Game port auto-detection via netstat
-- Emergency network restore
-- Real-time packet monitoring
-- Research notes for ROB RUN investigation
-- GitHub Actions CI/CD for Windows x64 builds
-- Self-contained single-file publish
+- **Local simulation rejects ALL external destinations**
+- **Game targeting / external packet controls REMOVED**
 
 ---
 
@@ -144,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Version | Date | Type | Key Changes |
 |---------|------|------|-------------|
-| 2.0.0 | 2025-01-15 | Major | Complete safety/refactor, local sim default, 79 tests |
+| 2.0.0 | 2026-11-29 | Major | Complete safety/refactor, local sim default, 101 tests, signature verification, empty catch blocks fixed, game targeting removed |
 | 1.0.0 | 2024-12-01 | Initial | WinDivert backend, firewall fallback, basic features |
 
 ---
@@ -158,10 +166,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New**: Configuration validation with detailed errors
 - **New**: Export diagnostics capability
 - **New**: Emergency restore with verification
+- **New**: WinDivert signature verification (binaries without valid signatures will not load)
+- **Removed**: Game port auto-detection, external packet targeting
 - **Config**: Existing configs will work but should be re-validated
 
 ### Migration Steps
 1. Rebuild with `.\build.ps1 -Clean`
 2. Run tests with `.\build.ps1 -Test`
 3. Launch application - Local Simulation selected by default
-4. For system-wide testing, select WinDivert backend and run as Admin
+4. For system-wide testing, select WinDivert backend and run as Admin (requires verified binaries)

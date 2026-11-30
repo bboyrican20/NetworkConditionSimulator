@@ -216,7 +216,10 @@ namespace NetworkConditionSimulator
                     {
                         Clipboard.SetText($"{ex.GetType().Name}: {ex.Message}\n\n{ex.StackTrace}");
                     }
-                    catch { }
+                    catch (Exception clipEx)
+                    {
+                        _diagnostics?.Warning("Application", "Failed to copy crash details to clipboard", exception: clipEx);
+                    }
                 }
             }
             catch

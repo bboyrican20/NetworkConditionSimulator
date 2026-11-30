@@ -30,7 +30,7 @@ namespace NetworkConditionSimulator
         private WinDivertSimulator? _windivertSimulator;
         private LocalSimulationService? _localSimulator;
 
-        // Active configuration
+        // Active configuration - defaults to isolated local simulation
         private SimulationConfiguration _activeConfig = SimulationConfiguration.CreateDefaultLocal();
 
         // Monitoring
@@ -214,55 +214,13 @@ namespace NetworkConditionSimulator
                 _selectedAdapter = _adapters[cboAdapter.SelectedIndex];
                 LogMessage($"Selected adapter: {_selectedAdapter.NetConnectionId} ({_selectedAdapter.Description})");
                 UpdateAdapterInfoDisplay();
-
-                // Auto-detect game ports for WinDivert backend
-                if (_activeConfig.Backend == SimulationBackend.WinDivert)
-                {
-                    DetectGamePorts();
-                }
-            }
-        }
-
-        private async void DetectGamePorts()
-        {
-            await Task.Yield();
-            try
-            {
-                LogMessage("Detecting active network ports...", LogLevel.Info);
-                // Use 0 to get default common ports (no specific process targeting)
-                var ports = PortDetector.DetectPorts(0);
-
-                string filter;
-                if (ports.Count > 0)
-                {
-                    filter = PortDetector.BuildFilter(ports, true);
-                    LogMessage($"Using default ports: {string.Join(", ", ports)}", LogLevel.Info);
-                    LogMessage($"WinDivert filter: {filter}", LogLevel.Info);
-                }
-                else
-                {
-                    filter = PortDetector.BuildFilter(new List<int>(), true);
-                    LogMessage("Using default filter for common application ports.", LogLevel.Info);
-                }
-
-                if (_windivertSimulator != null)
-                {
-                    _windivertSimulator.SetFilter(filter);
-                }
-
-                InvokeIfRequired(() => txtFilter.Text = filter);
-                _activeConfig.WinDivertFilter = filter;
-            }
-            catch (Exception ex)
-            {
-                _diagnostics.Error("MainForm", "Port detection error", exception: ex);
-                LogMessage($"Port detection error: {ex.Message}", LogLevel.Error);
             }
         }
 
         private void btnDetectPorts_Click(object sender, EventArgs e)
         {
-            DetectGamePorts();
+            // Game port detection removed - local simulation does not target external processes
+            LogMessage("Port detection disabled - local simulation uses isolated localhost ports only", LogLevel.Info);
         }
 
         private async void btnStart_Click(object sender, EventArgs e)
@@ -608,12 +566,6 @@ namespace NetworkConditionSimulator
                 UpdateBackendUI();
                 _diagnostics.Info("MainForm", $"Backend changed to {newBackend}");
                 LogMessage($"Backend changed to: {newBackend}", LogLevel.Info);
-
-                // Auto-detect ports when switching to WinDivert
-                if (newBackend == SimulationBackend.WinDivert)
-                {
-                    DetectGamePorts();
-                }
             }
         }
 
@@ -1056,15 +1008,29 @@ namespace NetworkConditionSimulator
                 var depResult = DependencyVerificationService.Verify(SimulationBackend.WinDivert,
                     Path.GetDirectoryName(Application.ExecutablePath) ?? "");
 
-                lblDriverStatus.Text = depResult.IsVerified ? "Driver: Verified" : "Driver: Issues Detected";
-                lblDriverStatus.ForeColor = depResult.IsVerified ? Color.Green : Color.Red;
+                if (depResult.IsVerified)
+                {
+                    lblDriverStatus.Text = "Driver: Verified";
+                    lblDriverStatus.ForeColor = Color.Green;
+                }
+                else
+                {
+                    lblDriverStatus.Text = "Driver: NOT Verified";
+                    lblDriverStatus.ForeColor = Color.Red;
+                }
                 toolTip.SetToolTip(lblDriverStatus, depResult.GetSummary());
+            }
+            else if (_activeConfig.Backend == SimulationBackend.LocalSimulation)
+            {
+                lblDriverStatus.Text = "Driver: N/A (Local Sim - No Driver Required)";
+                lblDriverStatus.ForeColor = Color.Green;
+                toolTip.SetToolTip(lblDriverStatus, "Local simulation runs entirely in user mode - no kernel driver needed");
             }
             else
             {
-                lblDriverStatus.Text = "Driver: N/A (Local Sim)";
+                lblDriverStatus.Text = "Driver: N/A (Firewall Backend)";
                 lblDriverStatus.ForeColor = Color.Gray;
-                toolTip.SetToolTip(lblDriverStatus, "Local simulation does not require kernel driver");
+                toolTip.SetToolTip(lblDriverStatus, "Windows Firewall backend does not use WinDivert driver");
             }
         }
 
