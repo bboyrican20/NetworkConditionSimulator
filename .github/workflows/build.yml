@@ -45,6 +45,8 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore NetworkConditionSimulator.csproj -v d
+      - name: Restore test dependencies
+        run: dotnet restore NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj -v d
 
       - name: Build Release x64
         run: |
@@ -127,6 +129,8 @@ jobs:
 
       - name: Restore dependencies
         run: dotnet restore NetworkConditionSimulator.csproj
+      - name: Restore test dependencies
+        run: dotnet restore NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj
 
       - name: Build test project
         run: dotnet build NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj -c Release --no-restore
