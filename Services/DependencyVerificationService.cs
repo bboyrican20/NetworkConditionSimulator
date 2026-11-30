@@ -13,7 +13,7 @@ namespace NetworkConditionSimulator.Services
     /// Checks file existence, versions, signatures, and OS compatibility.
     /// NOTE: SHA256 hash verification against known good values is NOT implemented.
     /// Users must verify hashes manually from official WinDivert releases.
-    /// Unverified binaries will NOT be marked as verified.
+    /// A signing certificate alone does NOT constitute verified binary authenticity.
     /// </summary>
     public static class DependencyVerificationService
     {
@@ -37,8 +37,8 @@ namespace NetworkConditionSimulator.Services
 
             if (backend == SimulationBackend.LocalSimulation)
             {
-                result.IsVerified = true;
-                result.AddInfo("Local simulation backend requires no native dependencies");
+                result.VerificationState = VerificationState.Unsupported;
+                result.AddInfo("Local simulation backend requires no native dependencies (native packet manipulation disabled)");
                 return result;
             }
 
@@ -49,24 +49,60 @@ namespace NetworkConditionSimulator.Services
             VerifyFileExists("WinDivert.dll", dllPath, result);
             VerifyFileExists("WinDivert64.sys", sysPath, result);
 
-            // If files are missing, no point continuing
+            // If files are missing, mark as failed
             if (result.Errors.Count > 0)
             {
-                result.IsVerified = false;
+                result.VerificationState = VerificationState.Failed;
                 return result;
             }
 
             // Verify file sizes (basic sanity check)
             VerifyFileSizes(dllPath, sysPath, result);
 
-            // Verify digital signatures - failure means NOT verified
+            // Verify digital signatures - presence of signature does not equal verified authenticity
             VerifySignatures(dllPath, sysPath, result);
 
-            // Final determination: must have zero errors AND valid signatures
-            result.IsVerified = result.Errors.Count == 0 &&
-                               result.Warnings.Count(w => w.Contains("signature") || w.Contains("publisher")) == 0;
+            // Final determination
+            DetermineVerificationState(result);
 
             return result;
+        }
+
+        /// <summary>
+        /// Determines the overall verification state based on collected results.
+        /// </summary>
+        private static void DetermineVerificationState(DependencyVerificationResult result)
+        {
+            // If any errors exist, verification failed
+            if (result.Errors.Count > 0)
+            {
+                result.VerificationState = VerificationState.Failed;
+                return;
+            }
+
+            // If signatures exist but publisher not trusted, unverified
+            bool hasUntrustedPublisher = result.Warnings.Any(w => w.Contains("Publisher not in trusted list"));
+            bool hasSignatureButNoTrust = result.Infos.Any(i => i.Contains("Signed by")) && hasUntrustedPublisher;
+
+            if (hasSignatureButNoTrust)
+            {
+                result.VerificationState = VerificationState.Unverified;
+                return;
+            }
+
+            // If signatures exist and publishers are trusted, but we cannot verify against known hashes
+            bool hasTrustedSignatures = result.Infos.Any(i => i.Contains("Signed by")) &&
+                                       !result.Warnings.Any(w => w.Contains("Publisher not in trusted list"));
+
+            if (hasTrustedSignatures)
+            {
+                result.VerificationState = VerificationState.Unverified;
+                result.AddWarning("Signed by trusted publisher, but binary authenticity not verified against known hashes");
+                return;
+            }
+
+            // If no signatures at all
+            result.VerificationState = VerificationState.Failed;
         }
 
         /// <summary>
@@ -107,7 +143,7 @@ namespace NetworkConditionSimulator.Services
 
         /// <summary>
         /// Verifies digital signatures using Windows Authenticode.
-        /// Missing or untrusted signatures result in verification failure.
+        /// A signature alone does not prove binary authenticity.
         /// </summary>
         private static void VerifySignatures(string dllPath, string sysPath, DependencyVerificationResult result)
         {
@@ -121,12 +157,12 @@ namespace NetworkConditionSimulator.Services
                     result.AddInfo($"WinDivert.dll: Signed by {dllSig.Publisher}");
                     if (!IsTrustedPublisher(dllSig.Publisher))
                     {
-                        result.AddError($"WinDivert.dll: Publisher not in trusted list: {dllSig.Publisher}");
+                        result.AddWarning($"WinDivert.dll: Publisher not in trusted list: {dllSig.Publisher}");
                     }
                 }
                 else
                 {
-                    result.AddError("WinDivert.dll: No digital signature found - verification failed");
+                    result.AddError("WinDivert.dll: No digital signature found");
                 }
 
                 if (sysSig.IsSigned)
@@ -134,12 +170,12 @@ namespace NetworkConditionSimulator.Services
                     result.AddInfo($"WinDivert64.sys: Signed by {sysSig.Publisher}");
                     if (!IsTrustedPublisher(sysSig.Publisher))
                     {
-                        result.AddError($"WinDivert64.sys: Publisher not in trusted list: {sysSig.Publisher}");
+                        result.AddWarning($"WinDivert64.sys: Publisher not in trusted list: {sysSig.Publisher}");
                     }
                 }
                 else
                 {
-                    result.AddError("WinDivert64.sys: No digital signature found - verification failed");
+                    result.AddError("WinDivert64.sys: No digital signature found");
                 }
             }
             catch (Exception ex)
@@ -199,6 +235,7 @@ namespace NetworkConditionSimulator.Services
 
         /// <summary>
         /// Checks if publisher is in trusted list.
+        /// This list is for reference only - does not constitute authenticity verification.
         /// </summary>
         private static bool IsTrustedPublisher(string publisher)
         {
@@ -252,12 +289,48 @@ namespace NetworkConditionSimulator.Services
     }
 
     /// <summary>
+    /// Verification state for native dependencies.
+    /// </summary>
+    public enum VerificationState
+    {
+        /// <summary>
+        /// Native dependencies not applicable (local simulation backend).
+        /// </summary>
+        Unsupported,
+
+        /// <summary>
+        /// Verification passed - all checks successful including hash verification.
+        /// NOTE: Hash verification against known good releases is NOT currently implemented.
+        /// This state is reserved for future use when hash verification is added.
+        /// </summary>
+        Verified,
+
+        /// <summary>
+        /// Files present and signed, but authenticity not verified against known hashes.
+        /// Native packet manipulation should remain disabled.
+        /// </summary>
+        Unverified,
+
+        /// <summary>
+        /// Verification failed - missing files, invalid signatures, OS incompatible, or other errors.
+        /// </summary>
+        Failed
+    }
+
+    /// <summary>
     /// Result of dependency verification.
     /// </summary>
     public sealed class DependencyVerificationResult
     {
         public SimulationBackend Backend { get; set; }
-        public bool IsVerified { get; set; }
+        public VerificationState VerificationState { get; set; } = VerificationState.Failed;
+
+        /// <summary>
+        /// Legacy property for backward compatibility.
+        /// True only when VerificationState is Verified.
+        /// </summary>
+        public bool IsVerified => VerificationState == VerificationState.Verified;
+
         public List<string> Errors { get; } = new();
         public List<string> Warnings { get; } = new();
         public List<string> Infos { get; } = new();
@@ -271,7 +344,7 @@ namespace NetworkConditionSimulator.Services
             var parts = new List<string>
             {
                 $"Backend: {Backend}",
-                $"Verified: {(IsVerified ? "YES" : "NO")}",
+                $"Verification State: {VerificationState}",
                 $"Errors: {Errors.Count}",
                 $"Warnings: {Warnings.Count}"
             };
@@ -281,6 +354,9 @@ namespace NetworkConditionSimulator.Services
 
             if (Warnings.Count > 0)
                 parts.Add("\nWARNINGS:\n" + string.Join("\n", Warnings.Select(w => "  - " + w)));
+
+            if (Infos.Count > 0)
+                parts.Add("\nINFO:\n" + string.Join("\n", Infos.Select(i => "  - " + i)));
 
             return string.Join("\n", parts);
         }

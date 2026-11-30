@@ -43,18 +43,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- WinDivert native binaries - OPTIONAL, only for WinDivert backend -->
-    <!-- These are NOT required for local simulation (default) -->
-    <None Update="WinDivert.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Visible>false</Visible>
-      <Condition>Exists('WinDivert.dll')</Condition>
-    </None>
-    <None Update="WinDivert64.sys">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Visible>false</Visible>
-      <Condition>Exists('WinDivert64.sys')</Condition>
-    </None>
+    <!-- WinDivert native binaries are intentionally excluded from default distribution.
+         Local simulation backend (default) requires no native dependencies.
+         For WinDivert backend, place WinDivert.dll and WinDivert64.sys
+         in the application directory manually from official releases. -->
   </ItemGroup>
 
   <ItemGroup>

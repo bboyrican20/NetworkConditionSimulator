@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using NetworkConditionSimulator.Models;
 using NetworkConditionSimulator.Services;
+using VerificationState = NetworkConditionSimulator.Services.VerificationState;
 
 namespace NetworkConditionSimulator
 {
@@ -127,28 +128,7 @@ namespace NetworkConditionSimulator
 
         private void InitializeSimulators()
         {
-            // Initialize WinDivert simulator (only if admin and binaries present)
-            if (_isAdmin)
-            {
-                try
-                {
-                    _windivertSimulator = new WinDivertSimulator();
-                    _windivertSimulator.OnLog += msg => LogMessage(msg, LogLevel.Info);
-                    _diagnostics.Info("MainForm", "WinDivert simulator initialized");
-                }
-                catch (Exception ex)
-                {
-                    _diagnostics.Warning("MainForm", "WinDivert init failed", exception: ex);
-                    LogMessage($"WinDivert init failed (will use local simulation): {ex.Message}", LogLevel.Warning);
-                    _windivertSimulator = null;
-                }
-            }
-            else
-            {
-                _diagnostics.Info("MainForm", "Running without admin - WinDivert backend unavailable");
-            }
-
-            // Local simulation is always available
+            // Local simulation is always available (default, no admin required)
             try
             {
                 _localSimulator = new LocalSimulationService(_diagnostics, _activeConfig.LocalSimulation, _activeConfig);
@@ -160,6 +140,40 @@ namespace NetworkConditionSimulator
             {
                 _diagnostics.Error("MainForm", "Local simulation init failed", exception: ex);
                 LogMessage($"Local simulation init failed: {ex.Message}", LogLevel.Error);
+            }
+
+            // WinDivert simulator - only initialize if admin AND binaries present
+            // This backend requires explicit opt-in and is NOT available by default
+            if (_isAdmin)
+            {
+                try
+                {
+                    string basePath = Path.GetDirectoryName(Application.ExecutablePath) ?? "";
+                    string dllPath = Path.Combine(basePath, "WinDivert.dll");
+                    string sysPath = Path.Combine(basePath, "WinDivert64.sys");
+
+                    if (File.Exists(dllPath) && File.Exists(sysPath))
+                    {
+                        _windivertSimulator = new WinDivertSimulator();
+                        _windivertSimulator.OnLog += msg => LogMessage(msg, LogLevel.Info);
+                        _diagnostics.Info("MainForm", "WinDivert simulator initialized (binaries found)");
+                    }
+                    else
+                    {
+                        _diagnostics.Info("MainForm", "WinDivert binaries not found - backend unavailable");
+                        LogMessage("WinDivert backend unavailable: WinDivert.dll/WinDivert64.sys not found in application directory", LogLevel.Info);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _diagnostics.Warning("MainForm", "WinDivert init failed", exception: ex);
+                    LogMessage($"WinDivert init failed: {ex.Message}", LogLevel.Warning);
+                    _windivertSimulator = null;
+                }
+            }
+            else
+            {
+                _diagnostics.Info("MainForm", "Running without admin - WinDivert backend unavailable");
             }
         }
 
@@ -330,8 +344,15 @@ namespace NetworkConditionSimulator
         {
             if (_windivertSimulator == null)
             {
-                _diagnostics.Error("MainForm", "WinDivert simulator not available");
-                LogMessage("WinDivert not available. Run as Administrator and ensure WinDivert binaries are present.", LogLevel.Error);
+                _diagnostics.Error("MainForm", "WinDivert simulator not initialized");
+                LogMessage("WinDivert backend not available. Requires Administrator privileges AND WinDivert binaries in application directory.", LogLevel.Error);
+                return false;
+            }
+
+            if (!_isAdmin)
+            {
+                _diagnostics.Error("MainForm", "WinDivert backend requires Administrator");
+                LogMessage("WinDivert backend requires Administrator privileges", LogLevel.Error);
                 return false;
             }
 
@@ -358,18 +379,18 @@ namespace NetworkConditionSimulator
                 var depResult = DependencyVerificationService.Verify(SimulationBackend.WinDivert,
                     Path.GetDirectoryName(Application.ExecutablePath) ?? "");
 
-                if (!depResult.IsVerified)
+                // WinDivert backend requires Verified state (not just Unverified)
+                if (depResult.VerificationState != VerificationState.Verified)
                 {
-                    _diagnostics.Error("MainForm", "WinDivert dependency verification failed");
-                    LogMessage("WinDivert dependency verification failed:", LogLevel.Error);
+                    _diagnostics.Error("MainForm", $"WinDivert dependency verification state: {depResult.VerificationState}");
+                    LogMessage($"WinDivert dependency verification: {depResult.VerificationState}", LogLevel.Error);
                     foreach (var err in depResult.Errors)
                         LogMessage($"  - {err}", LogLevel.Error);
+                    foreach (var warn in depResult.Warnings)
+                        LogMessage($"  - {warn}", LogLevel.Warning);
+                    LogMessage("WinDivert backend requires Verified state (hash-verified binaries). Local simulation is available as alternative.", LogLevel.Error);
                     return false;
                 }
-
-                // Show warnings but allow continue
-                foreach (var warn in depResult.Warnings)
-                    LogMessage($"Warning: {warn}", LogLevel.Warning);
 
                 bool result = _windivertSimulator.Start();
                 return result;
@@ -1008,15 +1029,24 @@ namespace NetworkConditionSimulator
                 var depResult = DependencyVerificationService.Verify(SimulationBackend.WinDivert,
                     Path.GetDirectoryName(Application.ExecutablePath) ?? "");
 
-                if (depResult.IsVerified)
+                switch (depResult.VerificationState)
                 {
-                    lblDriverStatus.Text = "Driver: Verified";
-                    lblDriverStatus.ForeColor = Color.Green;
-                }
-                else
-                {
-                    lblDriverStatus.Text = "Driver: NOT Verified";
-                    lblDriverStatus.ForeColor = Color.Red;
+                    case VerificationState.Verified:
+                        lblDriverStatus.Text = "Driver: Verified";
+                        lblDriverStatus.ForeColor = Color.Green;
+                        break;
+                    case VerificationState.Unverified:
+                        lblDriverStatus.Text = "Driver: Unverified (signed but not hash-verified)";
+                        lblDriverStatus.ForeColor = Color.Orange;
+                        break;
+                    case VerificationState.Failed:
+                        lblDriverStatus.Text = "Driver: Verification Failed";
+                        lblDriverStatus.ForeColor = Color.Red;
+                        break;
+                    case VerificationState.Unsupported:
+                        lblDriverStatus.Text = "Driver: N/A";
+                        lblDriverStatus.ForeColor = Color.Gray;
+                        break;
                 }
                 toolTip.SetToolTip(lblDriverStatus, depResult.GetSummary());
             }

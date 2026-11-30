@@ -18,7 +18,7 @@ namespace NetworkConditionSimulator.Tests
         }
 
         [Fact]
-        public void Verify_LocalSimulation_ReturnsVerified()
+        public void Verify_LocalSimulation_ReturnsUnsupported()
         {
             // Act
             var result = DependencyVerificationService.Verify(SimulationBackend.LocalSimulation, _testDir);
@@ -26,7 +26,8 @@ namespace NetworkConditionSimulator.Tests
             // Assert
             result.Should().NotBeNull();
             result.Backend.Should().Be(SimulationBackend.LocalSimulation);
-            result.IsVerified.Should().BeTrue();
+            result.VerificationState.Should().Be(VerificationState.Unsupported);
+            result.IsVerified.Should().BeFalse(); // Unsupported != Verified
             result.Errors.Should().BeEmpty();
             result.Infos.Should().Contain(i => i.Contains("no native dependencies"));
         }
@@ -83,9 +84,11 @@ namespace NetworkConditionSimulator.Tests
             // Act
             var summary = result.GetSummary();
 
-            // Assert
+            // Assert - new format uses VerificationState enum
             summary.Should().Contain("Backend: LocalSimulation");
-            summary.Should().Contain("Verified: YES");
+            summary.Should().Contain("Verification State: Unsupported");
+            summary.Should().Contain("Errors: 0");
+            summary.Should().Contain("Warnings: 0");
         }
 
         [Fact]
