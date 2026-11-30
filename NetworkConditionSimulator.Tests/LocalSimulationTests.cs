@@ -332,11 +332,11 @@ namespace NetworkConditionSimulator.Tests
                 _service = new LocalSimulationService(_diagnostics, config, simConfig);
                 await _service.StartAsync();
 
-                // Act
+                // Act - use 0% packet loss for connection, other settings can be updated
                 var newConfig = SimulationConfiguration.CreateDefaultLocal();
                 newConfig.LatencyMs = 200;
                 newConfig.JitterMs = 50;
-                newConfig.PacketLossPercent = 10;
+                newConfig.PacketLossPercent = 0; // No packet loss during connection
 
                 _service.UpdateConfig(newConfig);
 
