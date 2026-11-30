@@ -51,16 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Safe defaults for local simulation
   - Validated loading/saving
   - Backend-specific configurations
-- **Automated Test Suite** (NetworkConditionSimulator.Tests) - **101 tests**
+- **Automated Test Suite** (NetworkConditionSimulator.Tests) - **106 tests**
   - Configuration validation tests (23)
   - Application state machine tests (19)
-  - Local simulation behavior tests (10)
+  - Local simulation behavior tests (15) (+5 safety tests for localhost isolation)
   - Recovery service tests (9)
   - Diagnostic service tests (12)
   - Dependency verification tests (6)
   - Cancellation and cleanup tests (8)
   - Error recovery tests (9)
-  - **Total: 101 tests passing**
+  - **Total: 106 tests passing**
 
 ### Changed
 - **MainForm.cs** - Complete rewrite with new architecture
@@ -152,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Version | Date | Type | Key Changes |
 |---------|------|------|-------------|
-| 2.0.0 | 2026-11-29 | Major | Complete safety/refactor, local sim default, 101 tests, signature verification, empty catch blocks fixed, game targeting removed |
+| 2.0.0 | 2026-11-29 | Major | Complete safety/refactor, local sim default, 106 tests, signature verification, empty catch blocks fixed, game targeting removed, PacketLossPercent default=0 |
 | 1.0.0 | 2024-12-01 | Initial | WinDivert backend, firewall fallback, basic features |
 
 ---

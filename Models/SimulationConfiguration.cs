@@ -85,7 +85,7 @@ namespace NetworkConditionSimulator.Models
                 Backend = SimulationBackend.LocalSimulation,
                 LatencyMs = 100,
                 JitterMs = 20,
-                PacketLossPercent = 1.0,
+                PacketLossPercent = 0,
                 InterruptConnection = false,
                 LocalSimulation = new LocalSimulationConfig
                 {

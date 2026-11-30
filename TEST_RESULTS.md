@@ -7,17 +7,18 @@
 | **Test Date** | 2026-11-29 |
 | **Version** | 2.0.0 |
 | **Framework** | .NET 8.0, xUnit 2.7.0, FluentAssertions 6.12.0 |
-| **Total Tests** | 101 |
-| **Passed** | 101 |
+| **Total Tests** | 106 |
+| **Passed** | 106 |
 | **Failed** | 0 |
 | **Skipped** | 0 |
-| **Duration** | ~4.5 seconds |
+| **Duration** | ~3.9 seconds |
+| **Source Revision** | 91f5e05 |
 
 ---
 
 ## Test Results by Category
 
-### Configuration Validation Tests (18 tests)
+### Configuration Validation Tests (23 tests)
 
 | Test Name | Status | Duration |
 |-----------|--------|----------|
@@ -69,14 +70,14 @@
 | PropertyChanged_FiredForCanStartCanStopCanEmergencyRestore | ✅ Pass | < 1ms |
 | ConcurrentTransitions_Prevented | ✅ Pass | < 1ms |
 
-### Local Simulation Tests (10 tests)
+### Local Simulation Tests (15 tests)
 
 | Test Name | Status | Duration |
 |-----------|--------|----------|
 | StartAsync_ValidConfig_StartsSuccessfully | ✅ Pass | 3ms |
 | StartAsync_DisabledConfig_Throws | ✅ Pass | 5ms |
 | StopAsync_AfterStart_StopsCleanly | ✅ Pass | 5ms |
-| ConnectClientAsync_ValidClient_ReturnsConnection | ✅ Pass | 91ms |
+| ConnectClientAsync_ValidClient_ReturnsConnection | ✅ Pass | 115ms |
 | SendReceiveAsync_RoundTrip_Works | ✅ Pass | 3ms |
 | PacketLoss_Simulated_PacketsDropped | ✅ Pass | 4ms |
 | Latency_Simulated_DelayAdded | ✅ Pass | 212ms |
@@ -84,6 +85,11 @@
 | GetStats_ReturnsCorrectValues | ✅ Pass | 2ms |
 | Dispose_CleansUpResources | ✅ Pass | 3ms |
 | MultipleConnections_HandledCorrectly | ✅ Pass | 3ms |
+| ConnectClientAsync_ExternalPort_Throws | ✅ Pass | 3ms |
+| LocalSimulationService_OnlyBindsToLoopback | ✅ Pass | 3ms |
+| LocalSimulationService_RejectsExternalDestinationConnections | ✅ Pass | 201ms |
+| LocalSimulationStats_TracksInboundAndOutboundDropsSeparately | ✅ Pass | 9ms |
+| LocalSimulationConfig_DefaultsToRejectExternalDestinations | ✅ Pass | 1ms |
 
 ### Recovery Service Tests (9 tests)
 
@@ -122,10 +128,10 @@
 
 | Test Name | Status | Duration |
 |-----------|--------|----------|
-| Verify_LocalSimulation_ReturnsVerified | ✅ Pass | < 1ms |
-| Verify_WinDivert_MissingFiles_ReturnsNotVerified | ✅ Pass | < 1ms |
-| Verify_WinDivert_WithDummyFiles_ChecksSizes | ✅ Pass | 1s |
-| Verify_WinDivert_WithReasonableSizes_PassesSizeCheck | ✅ Pass | 1s |
+| Verify_LocalSimulation_ReturnsUnsupported | ✅ Pass | 5ms |
+| Verify_WinDivert_MissingFiles_ReturnsNotVerified | ✅ Pass | 15ms |
+| Verify_WinDivert_WithDummyFiles_ChecksSizes | ✅ Pass | 1.5s |
+| Verify_WinDivert_WithReasonableSizes_PassesSizeCheck | ✅ Pass | 1.3s |
 | Verify_GetSummary_ReturnsFormattedString | ✅ Pass | 2ms |
 | Verify_OSVersion_ChecksMinimum | ✅ Pass | 1ms |
 | Verify_64BitOS_ChecksArchitecture | ✅ Pass | 1ms |
@@ -213,7 +219,7 @@ dotnet test NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.cspr
 |--------|--------|--------|
 | Critical path coverage | 100% | 100% |
 | Flaky test rate | 0% | 0% |
-| Test execution time | < 60s | ~4.5s |
+| Test execution time | < 60s | ~3.9s |
 | False positive rate | 0% | 0% |
 | Test maintainability | High | High (AAA pattern, clear names) |
 
@@ -221,7 +227,7 @@ dotnet test NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.cspr
 
 ## Sign-Off
 
-**Test Status**: ✅ **ALL TESTS PASSING** (101/101)
+**Test Status**: ✅ **ALL TESTS PASSING** (106/106)
 
 **Quality Gate**: ✅ **PASSED** - Ready for release
 

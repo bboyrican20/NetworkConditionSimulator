@@ -18,7 +18,7 @@ The Network Condition Simulator has undergone a comprehensive safety and reliabi
 4. **Emergency Recovery with Verification** - Cleanup operations verify results before reporting success
 5. **Structured Diagnostic Logging** - Thread-safe, with rotation and export
 6. **Dependency Verification** - WinDivert binary authenticity checks (signatures required, failures = not verified)
-7. **Comprehensive Test Suite** - Automated tests for all critical paths (101 tests passing)
+7. **Comprehensive Test Suite** - Automated tests for all critical paths (106 tests passing)
 
 ---
 
@@ -156,13 +156,13 @@ All state transitions tested and verified:
 |---------------|-------|--------|
 | Configuration Validation | 23 | ✅ Passing |
 | Application State Machine | 19 | ✅ Passing |
-| Local Simulation | 10 | ✅ Passing |
+| Local Simulation | 15 | ✅ Passing |
 | Recovery Service | 9 | ✅ Passing |
 | Diagnostic Service | 12 | ✅ Passing |
 | Dependency Verification | 6 | ✅ Passing |
 | Cancellation & Cleanup | 8 | ✅ Passing |
 | Error Recovery | 9 | ✅ Passing |
-| **Total** | **101** | **✅ All Passing** |
+| **Total** | **106** | **✅ All Passing** |
 
 ---
 
