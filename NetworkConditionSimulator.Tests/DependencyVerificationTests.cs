@@ -56,7 +56,7 @@ namespace NetworkConditionSimulator.Tests
 
             // Assert
             result.IsVerified.Should().BeFalse();
-            result.Warnings.Should().Contain(w => w.Contains("unusual"));
+            result.Errors.Should().Contain(e => e.Contains("unusual"));
         }
 
         [Fact]

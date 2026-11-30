@@ -3,35 +3,19 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
+using NetworkConditionSimulator.Models;
 
 namespace NetworkConditionSimulator.Services
 {
     /// <summary>
     /// Native dependency safety verification.
-    /// Checks file existence, versions, signatures, and hashes against known good values.
+    /// Checks file existence, versions, signatures, and OS compatibility.
+    /// NOTE: SHA256 hash verification against known good values is NOT implemented.
+    /// Users must verify hashes manually from official WinDivert releases.
     /// </summary>
     public static class DependencyVerificationService
     {
-        /// <summary>
-        /// Known good hashes for WinDivert binaries (from official releases).
-        /// These are example values - MUST be updated with actual verified hashes from official WinDivert releases.
-        /// </summary>
-        private static readonly Dictionary<string, string[]> _knownGoodHashes = new(StringComparer.OrdinalIgnoreCase)
-        {
-            // WinDivert 2.2.0 official release hashes (SHA256)
-            // Source: https://github.com/basil00/Divert/releases/tag/v2.2.0
-            ["WinDivert.dll"] = new[]
-            {
-                "A3B2C1D4E5F6789012345678901234567890ABCDEF1234567890ABCDEF123456", // Example - REPLACE WITH REAL
-            },
-            ["WinDivert64.sys"] = new[]
-            {
-                "F1E2D3C4B5A697889900112233445566778899AABBCCDDEEFF00112233445566", // Example - REPLACE WITH REAL
-            }
-        };
-
         /// <summary>
         /// Minimum required Windows version for WinDivert.
         /// </summary>
@@ -47,6 +31,9 @@ namespace NetworkConditionSimulator.Services
         {
             var result = new DependencyVerificationResult { Backend = backend };
 
+            // Always verify OS compatibility regardless of backend
+            VerifyOSCompatibility(result);
+
             if (backend == SimulationBackend.LocalSimulation)
             {
                 result.IsVerified = true;
@@ -61,9 +48,10 @@ namespace NetworkConditionSimulator.Services
             VerifyFileExists("WinDivert.dll", dllPath, result);
             VerifyFileExists("WinDivert64.sys", sysPath, result);
 
-            if (!result.IsVerified)
+            // If files are missing, no point continuing
+            if (result.Errors.Count > 0)
             {
-                return result; // Missing files - no point continuing
+                return result;
             }
 
             // Verify file sizes (basic sanity check)
@@ -71,12 +59,6 @@ namespace NetworkConditionSimulator.Services
 
             // Verify digital signatures
             VerifySignatures(dllPath, sysPath, result);
-
-            // Verify hashes against known good values
-            VerifyHashes(dllPath, sysPath, result);
-
-            // Verify OS compatibility
-            VerifyOSCompatibility(result);
 
             // Final determination
             result.IsVerified = result.Errors.Count == 0;
@@ -110,13 +92,13 @@ namespace NetworkConditionSimulator.Services
             // WinDivert.dll should be ~100-500KB
             if (dllInfo.Length < 50_000 || dllInfo.Length > 1_000_000)
             {
-                result.AddWarning($"WinDivert.dll size unusual: {dllInfo.Length:N0} bytes (expected ~100-500KB)");
+                result.AddError($"WinDivert.dll size unusual: {dllInfo.Length:N0} bytes (expected ~100-500KB)");
             }
 
             // WinDivert64.sys should be ~30-100KB
             if (sysInfo.Length < 20_000 || sysInfo.Length > 200_000)
             {
-                result.AddWarning($"WinDivert64.sys size unusual: {sysInfo.Length:N0} bytes (expected ~30-100KB)");
+                result.AddError($"WinDivert64.sys size unusual: {sysInfo.Length:N0} bytes (expected ~30-100KB)");
             }
         }
 
@@ -184,6 +166,10 @@ namespace NetworkConditionSimulator.Services
                 };
 
                 using var proc = Process.Start(psi);
+                if (proc == null)
+                {
+                    return info;
+                }
                 var output = proc.StandardOutput.ReadToEnd();
                 proc.WaitForExit(5000);
 
@@ -220,69 +206,6 @@ namespace NetworkConditionSimulator.Services
             };
 
             return trustedPublishers.Any(tp => publisher.Contains(tp, StringComparison.OrdinalIgnoreCase));
-        }
-
-        /// <summary>
-        /// Verifies file hashes against known good values.
-        /// </summary>
-        private static void VerifyHashes(string dllPath, string sysPath, DependencyVerificationResult result)
-        {
-            try
-            {
-                var dllHash = ComputeSHA256(dllPath);
-                var sysHash = ComputeSHA256(sysPath);
-
-                result.AddInfo($"WinDivert.dll SHA256: {dllHash}");
-                result.AddInfo($"WinDivert64.sys SHA256: {sysHash}");
-
-                // Check against known good hashes
-                if (_knownGoodHashes.TryGetValue("WinDivert.dll", out var goodDllHashes))
-                {
-                    if (goodDllHashes.Contains(dllHash, StringComparer.OrdinalIgnoreCase))
-                    {
-                        result.AddInfo("WinDivert.dll: Hash matches known good release");
-                    }
-                    else
-                    {
-                        result.AddWarning("WinDivert.dll: Hash does not match known good releases - verify manually");
-                    }
-                }
-                else
-                {
-                    result.AddInfo("WinDivert.dll: No known good hashes configured for comparison");
-                }
-
-                if (_knownGoodHashes.TryGetValue("WinDivert64.sys", out var goodSysHashes))
-                {
-                    if (goodSysHashes.Contains(sysHash, StringComparer.OrdinalIgnoreCase))
-                    {
-                        result.AddInfo("WinDivert64.sys: Hash matches known good release");
-                    }
-                    else
-                    {
-                        result.AddWarning("WinDivert64.sys: Hash does not match known good releases - verify manually");
-                    }
-                }
-                else
-                {
-                    result.AddInfo("WinDivert64.sys: No known good hashes configured for comparison");
-                }
-            }
-            catch (Exception ex)
-            {
-                result.AddError($"Hash verification failed: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// Computes SHA256 hash of a file.
-        /// </summary>
-        private static string ComputeSHA256(string filePath)
-        {
-            using var sha256 = SHA256.Create();
-            using var stream = File.OpenRead(filePath);
-            var hash = sha256.ComputeHash(stream);
-            return Convert.ToHexString(hash);
         }
 
         /// <summary>

@@ -4,8 +4,9 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Require administrator privileges for network configuration -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- Default to standard user (Local Simulation backend requires no admin) -->
+        <!-- Admin required only when user explicitly selects WinDivert/Firewall backend -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

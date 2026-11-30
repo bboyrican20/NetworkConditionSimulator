@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using FluentAssertions;
 using NetworkConditionSimulator.Models;
+using ValExc = NetworkConditionSimulator.Services.ValidationException;
 using NetworkConditionSimulator.Services;
 using Xunit;
 
@@ -246,7 +247,7 @@ namespace NetworkConditionSimulator.Tests
             // Arrange
             var config = SimulationConfiguration.CreateDefaultLocal();
             config.MaxQueueSize = 60000;
-            config.OperationTimeoutMs = 500;
+            config.OperationTimeoutMs = 5000; // Must be >= 1000 (Range attribute), but < 10000 to trigger warning
 
             // Act
             var result = ConfigurationValidator.Validate(config);
@@ -276,7 +277,7 @@ namespace NetworkConditionSimulator.Tests
             var result = ConfigurationValidator.Validate(config);
 
             // Act & Assert
-            result.Invoking(r => r.ThrowIfInvalid()).Should().Throw<ValidationException>();
+            result.Invoking(r => r.ThrowIfInvalid()).Should().Throw<ValExc>();
         }
 
         [Fact]

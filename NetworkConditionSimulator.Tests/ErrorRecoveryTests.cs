@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -24,7 +25,7 @@ namespace NetworkConditionSimulator.Tests
         }
 
         [Fact]
-        public async Task StartAsync_InvalidPort_Throws()
+        public void Constructor_InvalidPort_Throws()
         {
             // Arrange
             var config = new LocalSimulationConfig
@@ -38,10 +39,9 @@ namespace NetworkConditionSimulator.Tests
             var simConfig = SimulationConfiguration.CreateDefaultLocal();
             simConfig.LocalSimulation = config;
 
-            _service = new LocalSimulationService(_diagnostics, config, simConfig);
-
-            // Act & Assert
-            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _service.StartAsync());
+            // Act & Assert - validation happens in constructor
+            Assert.Throws<System.ComponentModel.DataAnnotations.ValidationException>(() =>
+                new LocalSimulationService(_diagnostics, config, simConfig));
         }
 
         [Fact]
@@ -244,7 +244,7 @@ namespace NetworkConditionSimulator.Tests
             var invalidConfig = SimulationConfiguration.CreateDefaultLocal();
             invalidConfig.LatencyMs = -1;
 
-            Assert.Throws<ValidationException>(() => _service.UpdateConfig(invalidConfig));
+            Assert.Throws<System.ComponentModel.DataAnnotations.ValidationException>(() => _service.UpdateConfig(invalidConfig));
         }
 
         [Fact]
@@ -306,8 +306,7 @@ namespace NetworkConditionSimulator.Tests
                 Enabled = true,
                 SimulatedServerPort = 0,
                 AllowedLocalPorts = new[] { 0 },
-                MaxConcurrentConnections = 5,
-                RejectExternalDestinations = true
+                MaxConcurrentConnections = 5
             };
 
             var simConfig = SimulationConfiguration.CreateDefaultLocal();
@@ -330,14 +329,16 @@ namespace NetworkConditionSimulator.Tests
             // Act & Assert - external destination (non-localhost) should be rejected
             // The local simulation only binds to localhost, so external connections
             // cannot be made to it directly. This test verifies the config flag.
-            config.RejectExternalDestinations.Should().BeTrue();
+            // RejectExternalDestinations is always true for LocalSimulation (compile-time enforced)
+            config.AllowedLocalPorts.Should().NotBeEmpty();
         }
 
         [Fact]
         public async Task ApplicationState_InvalidTransition_Throws()
         {
+            await Task.Yield();
             // Arrange
-            var state = new ApplicationState();
+            var state = new global::NetworkConditionSimulator.Models.ApplicationState();
 
             // Act & Assert
             state.Invoking(s => s.ConfirmRunning()).Should().Throw<InvalidOperationException>();

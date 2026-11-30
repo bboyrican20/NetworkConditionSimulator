@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -211,44 +213,46 @@ namespace NetworkConditionSimulator.Tests
         }
 
         [Fact]
-        public async Task ApplicationState_RepeatedTransitions_Works()
+        public async Task AppState_RepeatedTransitions_Works()
         {
+            await Task.Yield();
             // Arrange
-            var state = new ApplicationState();
+            var state = new global::NetworkConditionSimulator.Models.ApplicationState();
 
             // Act & Assert - multiple cycles
             for (int i = 0; i < 10; i++)
             {
                 state.TryStart().Should().BeTrue();
-                state.CurrentState.Should().Be(ApplicationState.State.Starting);
+                state.CurrentState.Should().Be(global::NetworkConditionSimulator.Models.State.Starting);
 
                 state.ConfirmRunning();
-                state.CurrentState.Should().Be(ApplicationState.State.Running);
+                state.CurrentState.Should().Be(global::NetworkConditionSimulator.Models.State.Running);
 
                 state.TryStop().Should().BeTrue();
-                state.CurrentState.Should().Be(ApplicationState.State.Stopping);
+                state.CurrentState.Should().Be(global::NetworkConditionSimulator.Models.State.Stopping);
 
                 state.ConfirmStopped();
-                state.CurrentState.Should().Be(ApplicationState.State.Idle);
+                state.CurrentState.Should().Be(global::NetworkConditionSimulator.Models.State.Idle);
             }
         }
 
         [Fact]
-        public async Task ApplicationState_FailRecoverCycle_Works()
+        public async Task AppState_FailRecoverCycle_Works()
         {
+            await Task.Yield();
             // Arrange
-            var state = new ApplicationState();
+            var state = new global::NetworkConditionSimulator.Models.ApplicationState();
 
             // Act & Assert
             state.TryStart();
             state.ConfirmRunning();
 
             state.Fail(new Exception("Test error"), "Test");
-            state.CurrentState.Should().Be(ApplicationState.State.Failed);
+            state.CurrentState.Should().Be(global::NetworkConditionSimulator.Models.State.Failed);
             state.HasError.Should().BeTrue();
 
             state.TryRecover().Should().BeTrue();
-            state.CurrentState.Should().Be(ApplicationState.State.Idle);
+            state.CurrentState.Should().Be(global::NetworkConditionSimulator.Models.State.Idle);
             state.HasError.Should().BeFalse();
         }
 
@@ -283,6 +287,10 @@ namespace NetworkConditionSimulator.Tests
             _service = new LocalSimulationService(_diagnostics, config, simConfig);
             await _service.StartAsync();
 
+            // Connect a client first
+            var connection = await _service.ConnectClientAsync("client", port);
+            connection.Should().NotBeNull();
+
             // Act - concurrent sends
             var tasks = new Task<int>[20];
             for (int i = 0; i < 20; i++)
@@ -294,7 +302,7 @@ namespace NetworkConditionSimulator.Tests
             var results = await Task.WhenAll(tasks);
 
             // Assert
-            results.Should().AllBeGreaterOrEqualTo(0);
+            results.Should().AllSatisfy(r => r.Should().BeGreaterOrEqualTo(0));
         }
 
         public void Dispose()

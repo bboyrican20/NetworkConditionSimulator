@@ -9,17 +9,17 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>NetworkConditionSimulator</AssemblyName>
     <AssemblyTitle>Network Condition Simulator</AssemblyTitle>
-    <Description>Controlled network condition testing tool for game network research</Description>
+    <Description>Controlled network condition testing tool for network research</Description>
     <Version>2.0.0</Version>
     <PlatformTarget>x64</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
 
-    <!-- Compiler safety warnings -->
+    <!-- Compiler safety warnings - only suppress truly benign warnings -->
     <WarningLevel>5</WarningLevel>
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <WarningsAsErrors />
-    <NoWarn>$(NoWarn);CS1591;CS8618;CS8600;CS8602;CS8604;CS8625;CS8714;CS8765</NoWarn>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
 
     <!-- Self-contained single-file publish -->
     <PublishSingleFile>true</PublishSingleFile>
@@ -40,8 +40,6 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -65,9 +63,10 @@
     <EmbeddedResource Include="README.md" />
   </ItemGroup>
 
-  <!-- Test project reference -->
   <ItemGroup>
-    <ProjectReference Include="NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj" Condition="Exists('NetworkConditionSimulator.Tests\NetworkConditionSimulator.Tests.csproj')" />
+    <!-- Exclude test project from main build -->
+    <Compile Remove="NetworkConditionSimulator.Tests\**\*.cs" />
+    <None Include="NetworkConditionSimulator.Tests\**\*.cs" />
   </ItemGroup>
 
 </Project>

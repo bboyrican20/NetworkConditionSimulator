@@ -666,7 +666,7 @@ namespace NetworkConditionSimulator
             //
             // lblPacketsProcessed
             //
-            this.lblPacketsProcessed.AutoSize = true
+            this.lblPacketsProcessed.AutoSize = true;
             this.lblPacketsProcessed.Font = new System.Drawing.Font("Segoe UI", 9F);
             this.lblPacketsProcessed.Location = new System.Drawing.Point(300, 25);
             this.lblPacketsProcessed.Name = "lblPacketsProcessed";
@@ -787,7 +787,7 @@ namespace NetworkConditionSimulator
             this.txtInfo.Dock = System.Windows.Forms.DockStyle.Fill;
             this.txtInfo.Font = new System.Drawing.Font("Consolas", 9F);
             this.txtInfo.Location = new System.Drawing.Point(3, 3);
-            this.txtInfo.Multiline = true
+            this.txtInfo.Multiline = true;
             this.txtInfo.Name = "txtInfo";
             this.txtInfo.ReadOnly = true;
             this.txtInfo.ScrollBars = System.Windows.Forms.ScrollBars.Both;

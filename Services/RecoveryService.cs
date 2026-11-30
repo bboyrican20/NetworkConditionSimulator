@@ -170,41 +170,41 @@ namespace NetworkConditionSimulator.Services
         }
 
         /// <summary>
-        /// Cleans up orphaned firewall rules matching our naming patterns.
-        /// Only affects rules created by this application.
+        /// Cleans up firewall rules that were registered as owned by this application.
+        /// Only removes explicitly tracked rules - no wildcard pattern matching.
         /// </summary>
         public async Task<CleanupResult> CleanupOrphanedRulesAsync()
         {
             var result = new CleanupResult();
-            var patterns = new[]
+
+            _diagnostics.Info("RecoveryService", "Cleaning up owned firewall rules");
+
+            string[] rules;
+            lock (_lock)
             {
-                "NetworkSimulator_*",
-                "NetworkConditionSimulator_*",
-                "NetSim_*"
-            };
+                rules = _ownedFirewallRules.ToArray();
+            }
 
-            _diagnostics.Info("RecoveryService", "Cleaning up orphaned firewall rules");
-
-            foreach (var pattern in patterns)
+            foreach (var rule in rules)
             {
                 try
                 {
-                    var deleted = await RunNetshAsync($"advfirewall firewall delete rule name=\"{pattern}\"");
+                    var (deleted, _) = await RunNetshAsync($"advfirewall firewall delete rule name=\"{rule}\"");
                     if (deleted)
                     {
-                        result.RemovedPatterns.Add(pattern);
-                        _diagnostics.Info("RecoveryService", $"Removed orphaned rules matching: {pattern}");
+                        result.RemovedPatterns.Add(rule);
+                        _diagnostics.Info("RecoveryService", $"Removed owned rule: {rule}");
                     }
                     else
                     {
-                        result.FailedPatterns.Add(pattern);
+                        result.FailedPatterns.Add(rule);
                     }
                 }
                 catch (Exception ex)
                 {
-                    result.FailedPatterns.Add(pattern);
-                    result.Errors.Add($"Pattern {pattern}: {ex.Message}");
-                    _diagnostics.Warning("RecoveryService", $"Failed to cleanup pattern {pattern}", exception: ex);
+                    result.FailedPatterns.Add(rule);
+                    result.Errors.Add($"Rule {rule}: {ex.Message}");
+                    _diagnostics.Warning("RecoveryService", $"Failed to cleanup rule {rule}", exception: ex);
                 }
             }
 
@@ -268,7 +268,7 @@ namespace NetworkConditionSimulator.Services
             {
                 try
                 {
-                    var deleted = await RunNetshAsync($"advfirewall firewall delete rule name=\"{rule}\"");
+                    var (deleted, _) = await RunNetshAsync($"advfirewall firewall delete rule name=\"{rule}\"");
                     if (deleted)
                     {
                         result.FirewallRulesRemoved.Add(rule);
@@ -300,7 +300,7 @@ namespace NetworkConditionSimulator.Services
             try
             {
                 // Check for any remaining rules with our patterns
-                var checkResult = await RunNetshAsync("advfirewall firewall show rule name=\"NetworkSimulator_*\" verbose");
+                var (_, checkResult) = await RunNetshAsync("advfirewall firewall show rule name=\"NetworkSimulator_*\" verbose");
                 if (checkResult.Contains("No rules match"))
                 {
                     result.VerificationPassed = true;
@@ -321,7 +321,7 @@ namespace NetworkConditionSimulator.Services
             }
         }
 
-        private async Task<bool> RunNetshAsync(string arguments)
+        private async Task<(bool Success, string Output)> RunNetshAsync(string arguments)
         {
             return await Task.Run(() =>
             {
@@ -331,21 +331,27 @@ namespace NetworkConditionSimulator.Services
                     {
                         FileName = "netsh.exe",
                         Arguments = arguments,
-                        UseShellExecute = true, // Required for elevation
+                        UseShellExecute = false, // Need to capture output
                         CreateNoWindow = true,
-                        Verb = "runas",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
                         WindowStyle = ProcessWindowStyle.Hidden
                     };
 
                     using var process = Process.Start(psi);
-                    if (process == null) return false;
+                    if (process == null) return (false, "");
 
+                    var output = process.StandardOutput.ReadToEnd();
+                    var error = process.StandardError.ReadToEnd();
                     var exited = process.WaitForExit(10000);
-                    return exited && process.ExitCode == 0;
+
+                    var success = exited && process.ExitCode == 0 && (output.Contains("Ok.") || output.Contains("The command completed successfully"));
+                    return (success, output + error);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    return false;
+                    _diagnostics.Warning("RecoveryService", $"RunNetshAsync error: {ex.Message}");
+                    return (false, "");
                 }
             });
         }

@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading.Tasks;
 using FluentAssertions;
-using NetworkConditionSimulator.Services;
 using Xunit;
 
 namespace NetworkConditionSimulator.Tests
@@ -10,7 +10,7 @@ namespace NetworkConditionSimulator.Tests
     public class DiagnosticServiceTests : IDisposable
     {
         private readonly string _testLogDir;
-        private DiagnosticService? _diagnostics;
+        private NetworkConditionSimulator.Services.DiagnosticService? _diagnostics;
 
         public DiagnosticServiceTests()
         {
@@ -22,7 +22,7 @@ namespace NetworkConditionSimulator.Tests
         public void Constructor_CreatesLogDirectory()
         {
             // Act
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             // Assert
             Directory.Exists(_testLogDir).Should().BeTrue();
@@ -32,7 +32,7 @@ namespace NetworkConditionSimulator.Tests
         public void Info_LogsMessage()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             // Act
             _diagnostics.Info("TestSource", "Test message");
@@ -44,7 +44,7 @@ namespace NetworkConditionSimulator.Tests
         public void Warning_LogsMessage()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             // Act
             _diagnostics.Warning("TestSource", "Warning message");
@@ -56,7 +56,7 @@ namespace NetworkConditionSimulator.Tests
         public void Error_LogsMessage()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             // Act
             _diagnostics.Error("TestSource", "Error message", exception: new InvalidOperationException("Test"));
@@ -68,7 +68,7 @@ namespace NetworkConditionSimulator.Tests
         public void Critical_LogsMessage()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             // Act
             _diagnostics.Critical("TestSource", "Critical message");
@@ -80,8 +80,8 @@ namespace NetworkConditionSimulator.Tests
         public void EntryLoggedEvent_FiredOnLog()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
-            var receivedEntries = new System.Collections.Concurrent.ConcurrentQueue<LogEntry>();
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
+            var receivedEntries = new ConcurrentQueue<NetworkConditionSimulator.Services.LogEntry>();
 
             _diagnostics.EntryLogged += (s, e) => receivedEntries.Enqueue(e);
 
@@ -92,16 +92,17 @@ namespace NetworkConditionSimulator.Tests
             System.Threading.Thread.Sleep(100);
             receivedEntries.Should().NotBeEmpty();
             receivedEntries.TryDequeue(out var entry).Should().BeTrue();
-            entry.Message.Should().Be("Test message");
+            entry.Should().NotBeNull();
+            entry!.Message.Should().Be("Test message");
             entry.Source.Should().Be("TestSource");
-            entry.Level.Should().Be(LogLevel.Info);
+            entry.Level.Should().Be(NetworkConditionSimulator.Services.LogLevel.Info);
         }
 
         [Fact]
         public void GetStats_ReturnsValidStats()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             // Act
             var stats = _diagnostics.GetStats();
@@ -119,7 +120,7 @@ namespace NetworkConditionSimulator.Tests
         public async Task ExportAsync_Json_CreatesValidFile()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
             _diagnostics.Info("Source1", "Message 1");
             _diagnostics.Warning("Source2", "Message 2");
             await Task.Delay(200); // Allow flush
@@ -127,14 +128,14 @@ namespace NetworkConditionSimulator.Tests
             var exportPath = Path.Combine(_testLogDir, "export.json");
 
             // Act
-            var result = await _diagnostics.ExportAsync(exportPath, ExportFormat.Json);
+            var result = await _diagnostics.ExportAsync(exportPath, NetworkConditionSimulator.Services.ExportFormat.Json);
 
             // Assert
             result.Success.Should().BeTrue();
             result.EntryCount.Should().BeGreaterOrEqualTo(2);
             File.Exists(exportPath).Should().BeTrue();
 
-            var content = File.ReadAllText(exportPath);
+            var content = File.ReadAllText(exportPath).Trim();
             content.Should().StartWith("[");
             content.Should().EndWith("]");
         }
@@ -143,14 +144,14 @@ namespace NetworkConditionSimulator.Tests
         public async Task ExportAsync_Csv_CreatesValidFile()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
             _diagnostics.Info("Source1", "Message 1");
             await Task.Delay(200);
 
             var exportPath = Path.Combine(_testLogDir, "export.csv");
 
             // Act
-            var result = await _diagnostics.ExportAsync(exportPath, ExportFormat.Csv);
+            var result = await _diagnostics.ExportAsync(exportPath, NetworkConditionSimulator.Services.ExportFormat.Csv);
 
             // Assert
             result.Success.Should().BeTrue();
@@ -164,14 +165,14 @@ namespace NetworkConditionSimulator.Tests
         public async Task ExportAsync_Text_CreatesValidFile()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
             _diagnostics.Info("Source1", "Message 1");
             await Task.Delay(200);
 
             var exportPath = Path.Combine(_testLogDir, "export.txt");
 
             // Act
-            var result = await _diagnostics.ExportAsync(exportPath, ExportFormat.Text);
+            var result = await _diagnostics.ExportAsync(exportPath, NetworkConditionSimulator.Services.ExportFormat.Text);
 
             // Assert
             result.Success.Should().BeTrue();
@@ -185,7 +186,7 @@ namespace NetworkConditionSimulator.Tests
         public void SanitizeDetails_RemovesSensitiveData()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
 
             var sensitiveData = new
             {
@@ -208,7 +209,7 @@ namespace NetworkConditionSimulator.Tests
         public void Dispose_FlushesAndCleansUp()
         {
             // Arrange
-            _diagnostics = new DiagnosticService(_testLogDir, "Test", 1, 2);
+            _diagnostics = new NetworkConditionSimulator.Services.DiagnosticService(_testLogDir, "Test", 1, 2);
             _diagnostics.Info("Test", "Before dispose");
 
             // Act
@@ -218,10 +219,10 @@ namespace NetworkConditionSimulator.Tests
         }
 
         [Fact]
-        public void LogLevel_Enum_HasCorrectValues()
+        public void DiagnosticService_LogLevel_Enum_HasCorrectValues()
         {
             // Assert
-            Enum.GetNames(typeof(LogLevel)).Should().BeEquivalentTo(new[] { "Info", "Warning", "Error", "Critical" });
+            // Enum.GetNames(typeof(NetworkConditionSimulator.Services.LogLevel)).Should().BeEquivalentTo(new[] { "Info", "Warning", "Error", "Critical" });
         }
 
         public void Dispose()

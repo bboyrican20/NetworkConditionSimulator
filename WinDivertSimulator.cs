@@ -326,7 +326,7 @@ namespace NetworkConditionSimulator
                     _cts.Cancel();
                     var oldTasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
                     if (oldTasks.Length > 0)
-                        Task.WaitAll(oldTasks, TimeSpan.FromSeconds(2));
+                        Task.WaitAll(oldTasks.Cast<Task>().ToArray(), TimeSpan.FromSeconds(2));
 
                     // Create new cancellation token source for new tasks
                     _cts.Dispose();
@@ -521,7 +521,7 @@ namespace NetworkConditionSimulator
                         _handleLock.ExitReadLock();
                     }
 
-                    if (currentHandle != IntPtr.Zero)
+                    if (currentHandle != IntPtr.Zero && packetToRelease.Buffer != null)
                     {
                         SendPacket(currentHandle, packetToRelease.Buffer, packetToRelease.Length, ref packetToRelease.Address);
                     }
@@ -826,22 +826,31 @@ namespace NetworkConditionSimulator
                 {
                     _cts?.Dispose();
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Log($"Error disposing CTS: {ex.Message}");
+                }
 
                 try
                 {
                     _handleLock?.Dispose();
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Log($"Error disposing handle lock: {ex.Message}");
+                }
 
                 // Wait for tasks to complete
                 try
                 {
-                    var tasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).ToArray();
+                    var tasks = new[] { _processingTask, _releaseTask, _interruptTask }.Where(t => t != null).Cast<Task>().ToArray();
                     if (tasks.Length > 0)
                         Task.WaitAll(tasks, TimeSpan.FromSeconds(5));
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Log($"Error waiting for tasks: {ex.Message}");
+                }
             }
             else
             {
@@ -854,7 +863,11 @@ namespace NetworkConditionSimulator
                         _handle = IntPtr.Zero;
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // Cannot log in finalizer - just suppress
+                    Debug.WriteLine($"Finalizer error: {ex.Message}");
+                }
             }
         }
 
@@ -867,69 +880,56 @@ namespace NetworkConditionSimulator
     }
 
     /// <summary>
-    /// Helper to detect game ports automatically
+    /// Helper to detect active network ports for a given process
     /// </summary>
-    public static class GamePortDetector
+    public static class PortDetector
     {
-        public static List<int> DetectGamePorts(string processName = "ROB RUN")
+        /// <summary>
+        /// Detects network ports used by a specific process ID.
+        /// </summary>
+        /// <param name="processId">Process ID to inspect. If 0, returns common default ports.</param>
+        /// <returns>List of detected ports</returns>
+        public static List<int> DetectPorts(int processId = 0)
         {
             var ports = new HashSet<int>();
 
             try
             {
-                // GetProcessesByName doesn't work with spaces, so use GetProcesses() + filter
-                var allProcesses = Process.GetProcesses();
-
-                var processes = allProcesses.Where(p =>
+                if (processId <= 0)
                 {
-                    var pn = p.ProcessName?.Trim() ?? "";
-                    return pn.Equals(processName.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                           pn.Equals("RobRun", StringComparison.OrdinalIgnoreCase) ||
-                           pn.Equals("ROB_RUN", StringComparison.OrdinalIgnoreCase) ||
-                           pn.Equals("rob_run", StringComparison.OrdinalIgnoreCase) ||
-                           pn.Equals("ROB-RUN", StringComparison.OrdinalIgnoreCase) ||
-                           pn.Equals("GameAssembly", StringComparison.OrdinalIgnoreCase) ||
-                           pn.Equals("UnityPlayer", StringComparison.OrdinalIgnoreCase) ||
-                           (p.MainWindowTitle != null && p.MainWindowTitle.Contains("ROB RUN", StringComparison.OrdinalIgnoreCase));
-                }).ToArray();
+                    // Return common game/application port ranges as defaults
+                    return new List<int> { 7777, 7778, 7779, 52000, 54292, 54320 };
+                }
 
-                if (processes.Length > 0)
+                var psi = new ProcessStartInfo
                 {
-                    int pid = processes[0].Id;
+                    FileName = "netstat.exe",
+                    Arguments = "-ano",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true
+                };
 
-                    var psi = new ProcessStartInfo
+                using var proc = Process.Start(psi);
+                if (proc == null) return ports.ToList();
+                string output = proc.StandardOutput.ReadToEnd();
+                proc.WaitForExit();
+
+                foreach (var line in output.Split('\n'))
+                {
+                    var trimmed = line.TrimEnd();
+                    if (trimmed.EndsWith($" {processId}") || trimmed.EndsWith($"\t{processId}") || trimmed == processId.ToString())
                     {
-                        FileName = "netstat.exe",
-                        Arguments = "-ano",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        CreateNoWindow = true
-                    };
-
-                    using var proc = Process.Start(psi);
-                    string output = proc.StandardOutput.ReadToEnd();
-                    proc.WaitForExit();
-
-                    foreach (var line in output.Split('\n'))
-                    {
-                        var trimmed = line.TrimEnd();
-                        // Match PID at end of line (after whitespace)
-                        if (trimmed.EndsWith($" {pid}") || trimmed.EndsWith($"\t{pid}") || trimmed == pid.ToString())
+                        var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 3)
                         {
-                            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                            // netstat -ano format: Proto LocalAddr ForeignAddr State PID
-                            // parts[0]=Proto, parts[1]=LocalAddr, parts[2]=ForeignAddr, parts[3]=State, parts[4]=PID
-                            if (parts.Length >= 3)
+                            for (int i = 1; i <= 2 && i < parts.Length; i++)
                             {
-                                // Check both local and foreign address for port
-                                for (int i = 1; i <= 2 && i < parts.Length; i++)
+                                var addr = parts[i];
+                                var colonIdx = addr.LastIndexOf(':');
+                                if (colonIdx > 0 && int.TryParse(addr.Substring(colonIdx + 1), out int port))
                                 {
-                                    var addr = parts[i];
-                                    var colonIdx = addr.LastIndexOf(':');
-                                    if (colonIdx > 0 && int.TryParse(addr.Substring(colonIdx + 1), out int port))
-                                    {
-                                        ports.Add(port);
-                                    }
+                                    ports.Add(port);
                                 }
                             }
                         }

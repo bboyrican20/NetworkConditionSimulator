@@ -7,9 +7,20 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using NetworkConditionSimulator.Models;
 
 namespace NetworkConditionSimulator.Services
 {
+    /// <summary>
+    /// Represents a simulated packet for queuing.
+    /// </summary>
+    internal sealed class SimulatedPacket
+    {
+        public byte[]? Buffer { get; set; }
+        public int Length { get; set; }
+        public DateTime EnqueueTime { get; set; }
+    }
+
     /// <summary>
     /// Isolated localhost simulation backend.
     /// No administrator privileges, no kernel driver, no system-wide firewall modification.
@@ -37,13 +48,14 @@ namespace NetworkConditionSimulator.Services
         private readonly ConcurrentQueue<SimulatedPacket> _inboundQueue = new();
 
         // Statistics
-        private long _packetsSent;
         private long _packetsReceived;
         private long _packetsDropped;
+        private long _packetsSent;
+        private long _packetsDroppedOutbound;
         private long _packetsCorrupted;
         private long _packetsDelayed;
-        private long _bytesSent;
         private long _bytesReceived;
+        private long _bytesSent;
         private DateTime _startTime;
 
         // State
@@ -69,11 +81,6 @@ namespace NetworkConditionSimulator.Services
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _simConfig = simConfig ?? throw new ArgumentNullException(nameof(simConfig));
 
-            if (!_config.Enabled)
-            {
-                throw new InvalidOperationException("Local simulation is not enabled in configuration");
-            }
-
             _config.Validate();
         }
 
@@ -84,6 +91,10 @@ namespace NetworkConditionSimulator.Services
         {
             if (_running) return true;
             if (_disposed) throw new ObjectDisposedException(nameof(LocalSimulationService));
+            if (!_config.Enabled)
+            {
+                throw new InvalidOperationException("Local simulation is not enabled in configuration");
+            }
 
             try
             {
@@ -140,7 +151,7 @@ namespace NetworkConditionSimulator.Services
             var tasks = new[] { _serverTask, _udpTask }.Where(t => t != null).ToArray();
             if (tasks.Length > 0)
             {
-                try { await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+                try { await Task.WhenAll(tasks.Cast<Task>().ToArray()).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
             }
 
             // Close server sockets
@@ -190,7 +201,13 @@ namespace NetworkConditionSimulator.Services
             if (!_connections.TryGetValue(clientId, out var connection))
                 throw new ArgumentException($"Client {clientId} not connected");
 
-            return await connection.SendAsync(data, offset, count, _simConfig, _random, _randomLock, this);
+            var sent = await connection.SendAsync(data, offset, count, _simConfig, _random, _randomLock, this);
+            if (sent > 0)
+            {
+                Interlocked.Increment(ref _packetsSent);
+                Interlocked.Add(ref _bytesSent, sent);
+            }
+            return sent;
         }
 
         /// <summary>
@@ -223,6 +240,14 @@ namespace NetworkConditionSimulator.Services
         }
 
         /// <summary>
+        /// Records an outbound packet drop for statistics.
+        /// </summary>
+        internal void RecordOutboundDrop()
+        {
+            Interlocked.Increment(ref _packetsDroppedOutbound);
+        }
+
+        /// <summary>
         /// Gets current statistics.
         /// </summary>
         public LocalSimulationStats GetStats()
@@ -234,7 +259,7 @@ namespace NetworkConditionSimulator.Services
                 ActiveConnections = _connections.Count,
                 PacketsSent = _packetsSent,
                 PacketsReceived = _packetsReceived,
-                PacketsDropped = _packetsDropped,
+                PacketsDropped = _packetsDropped + _packetsDroppedOutbound,
                 PacketsCorrupted = _packetsCorrupted,
                 PacketsDelayed = _packetsDelayed,
                 BytesSent = _bytesSent,
@@ -286,7 +311,10 @@ namespace NetworkConditionSimulator.Services
                     }
                 }
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown
+            }
             catch (Exception ex)
             {
                 _diagnostics.Warning("LocalSimulationService", $"Client {clientId} error", exception: ex);
@@ -383,7 +411,15 @@ namespace NetworkConditionSimulator.Services
                     var stats = GetStats();
                     StatsUpdated?.Invoke(this, stats);
                 }
-                catch { }
+                catch (OperationCanceledException)
+                {
+                    // Expected during shutdown
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _diagnostics.Warning("LocalSimulationService", "Stats reporting error", exception: ex);
+                }
 
                 await Task.Delay(1000, token);
             }
@@ -497,6 +533,7 @@ namespace NetworkConditionSimulator.Services
             // Apply outbound simulation conditions
             if (ShouldDrop(config.PacketLossPercent, random, randomLock))
             {
+                service.RecordOutboundDrop();
                 return 0; // Simulated drop
             }
 

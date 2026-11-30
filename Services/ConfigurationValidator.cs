@@ -8,6 +8,14 @@ using NetworkConditionSimulator.Models;
 namespace NetworkConditionSimulator.Services
 {
     /// <summary>
+    /// Exception thrown when configuration validation fails.
+    /// </summary>
+    public sealed class ValidationException : Exception
+    {
+        public ValidationException(string message) : base(message) { }
+        public ValidationException(string message, Exception inner) : base(message, inner) { }
+    }
+    /// <summary>
     /// Centralized configuration validation service.
     /// Validates all simulation parameters before execution.
     /// </summary>
@@ -28,14 +36,28 @@ namespace NetworkConditionSimulator.Services
                 return result;
             }
 
-            // Validate using data annotations
+            // Validate using data annotations (including nested objects)
             var context = new ValidationContext(config);
-            var validationResults = new List<ValidationResult>();
+            var validationResults = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
             if (!Validator.TryValidateObject(config, context, validationResults, true))
             {
                 foreach (var vr in validationResults)
                 {
                     result.AddError(vr.ErrorMessage ?? "Validation failed");
+                }
+            }
+
+            // Also validate nested LocalSimulationConfig with data annotations
+            if (config.LocalSimulation != null)
+            {
+                var localContext = new ValidationContext(config.LocalSimulation);
+                var localResults = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+                if (!Validator.TryValidateObject(config.LocalSimulation, localContext, localResults, true))
+                {
+                    foreach (var vr in localResults)
+                    {
+                        result.AddError(vr.ErrorMessage ?? "Local simulation validation failed");
+                    }
                 }
             }
 
@@ -76,7 +98,7 @@ namespace NetworkConditionSimulator.Services
             }
 
             var context = new ValidationContext(config);
-            var validationResults = new List<ValidationResult>();
+            var validationResults = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
             if (!Validator.TryValidateObject(config, context, validationResults, true))
             {
                 foreach (var vr in validationResults)
@@ -172,7 +194,15 @@ namespace NetworkConditionSimulator.Services
                     break;
 
                 case SimulationBackend.LocalSimulation:
-                    // No special requirements - runs without admin
+                    // Validate LocalSimulationConfig cross-field rules (port ranges, server port in allowed ports, etc.)
+                    try
+                    {
+                        config.LocalSimulation.Validate();
+                    }
+                    catch (System.ComponentModel.DataAnnotations.ValidationException ex)
+                    {
+                        result.AddError(ex.Message);
+                    }
                     break;
             }
         }
@@ -200,13 +230,28 @@ namespace NetworkConditionSimulator.Services
 
         private static void ValidateNetworkDestinations(SimulationConfiguration config, ValidationResult result)
         {
-            // For local simulation, ensure we're not accidentally configured to target external
-            if (config.Backend == SimulationBackend.LocalSimulation && config.LocalSimulation.RejectExternalDestinations)
+            // For local simulation, enforce local-only restriction (mandatory)
+            if (config.Backend == SimulationBackend.LocalSimulation)
             {
+                // RejectExternalDestinations is always true for LocalSimulation (compile-time enforced)
                 var localPorts = config.LocalSimulation.AllowedLocalPorts;
                 if (localPorts == null || localPorts.Length == 0)
                 {
                     result.AddError("Local simulation requires at least one allowed local port");
+                }
+
+                // Verify no external destinations are configured
+                if (!IsFilterLocalOnly(config.WinDivertFilter))
+                {
+                    result.AddWarning("WinDivert filter may target external destinations. Local simulation rejects all non-local traffic.");
+                }
+            }
+            else
+            {
+                // For system-wide backends, warn about external targeting
+                if (!IsFilterLocalOnly(config.WinDivertFilter))
+                {
+                    result.AddWarning("Filter targets external destinations. Ensure you have authorization for network testing.");
                 }
             }
         }

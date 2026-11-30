@@ -164,7 +164,11 @@ namespace NetworkConditionSimulator.Models
         [Range(1, 100, ErrorMessage = "Max concurrent connections must be 1-100")]
         public int MaxConcurrentConnections { get; set; } = 10;
 
-        public bool RejectExternalDestinations { get; set; } = true;
+        /// <summary>
+        /// Reject external destinations - ALWAYS true for LocalSimulation backend.
+        /// Cannot be disabled. Local simulation only binds to 127.0.0.1.
+        /// </summary>
+        public bool RejectExternalDestinations => true;
 
         public bool LogAllPackets { get; set; } = false;
 

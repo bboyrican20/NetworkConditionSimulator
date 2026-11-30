@@ -184,9 +184,8 @@ namespace NetworkConditionSimulator
         {
             try
             {
-                string notesPath = System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(Application.ExecutablePath),
-                    "ResearchNotes.md");
+                var baseDir = System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? Environment.CurrentDirectory;
+                string notesPath = System.IO.Path.Combine(baseDir, "ResearchNotes.md");
 
                 if (System.IO.File.Exists(notesPath))
                 {
@@ -226,23 +225,24 @@ namespace NetworkConditionSimulator
 
         private async void DetectGamePorts()
         {
+            await Task.Yield();
             try
             {
-                LogMessage("Detecting ROB RUN game ports...", LogLevel.Info);
-                var ports = GamePortDetector.DetectGamePorts("ROB RUN");
+                LogMessage("Detecting active network ports...", LogLevel.Info);
+                // Use 0 to get default common ports (no specific process targeting)
+                var ports = PortDetector.DetectPorts(0);
 
                 string filter;
                 if (ports.Count > 0)
                 {
-                    filter = GamePortDetector.BuildFilter(ports, true);
-                    LogMessage($"Detected ports: {string.Join(", ", ports)}", LogLevel.Success);
+                    filter = PortDetector.BuildFilter(ports, true);
+                    LogMessage($"Using default ports: {string.Join(", ", ports)}", LogLevel.Info);
                     LogMessage($"WinDivert filter: {filter}", LogLevel.Info);
                 }
                 else
                 {
-                    filter = GamePortDetector.BuildFilter(new List<int>(), true);
-                    LogMessage("No ROB RUN process found. Start the game first for auto-detection.", LogLevel.Warning);
-                    LogMessage("Using default filter for common game ports.", LogLevel.Info);
+                    filter = PortDetector.BuildFilter(new List<int>(), true);
+                    LogMessage("Using default filter for common application ports.", LogLevel.Info);
                 }
 
                 if (_windivertSimulator != null)
@@ -294,7 +294,7 @@ namespace NetworkConditionSimulator
                 }
 
                 _diagnostics.Info("MainForm", "Configuration validated", new { Backend = config.Backend, Latency = config.LatencyMs });
-                _appState.StatusMessage = "Starting simulation...";
+                _diagnostics.Info("MainForm", "Starting simulation backend");
 
                 bool started = false;
 
@@ -317,7 +317,7 @@ namespace NetworkConditionSimulator
                 {
                     _activeConfig = config;
                     _appState.ConfirmRunning($"Simulation running ({config.Backend})");
-                    _monitorTimer.Start();
+                    _monitorTimer!.Start();
                     LogMessage($"Simulation STARTED ({config.Backend})", LogLevel.Success);
                     LogMessage($"Conditions: Latency={config.LatencyMs}ms, Jitter=±{config.JitterMs}ms, Loss={config.PacketLossPercent}%, Corrupt={config.CorruptionPercent}%, Interrupt={config.InterruptConnection}");
                 }
@@ -377,6 +377,8 @@ namespace NetworkConditionSimulator
                 return false;
             }
 
+            await Task.Yield();
+
             try
             {
                 var simConfig = new WinDivertSimulator.SimulatorConfig
@@ -430,6 +432,8 @@ namespace NetworkConditionSimulator
                 return false;
             }
 
+            await Task.Yield();
+
             try
             {
                 if (config.InterruptConnection)
@@ -476,7 +480,7 @@ namespace NetworkConditionSimulator
                 var result = await _recovery.EmergencyRecoverAsync();
 
                 // Stop all simulators
-                _monitorTimer.Stop();
+                _monitorTimer!.Stop();
 
                 if (_windivertSimulator != null)
                 {
@@ -574,13 +578,13 @@ namespace NetworkConditionSimulator
             }
         }
 
-        private void MonitorTimer_Tick(object sender, EventArgs e)
+        private void MonitorTimer_Tick(object? sender, EventArgs e)
         {
             UpdateNetworkStats();
             UpdateSimulatorStats();
         }
 
-        private void UiUpdateTimer_Tick(object sender, EventArgs e)
+        private void UiUpdateTimer_Tick(object? sender, EventArgs e)
         {
             UpdateUIFromState();
             UpdateResourceIndicators();
@@ -637,7 +641,11 @@ namespace NetworkConditionSimulator
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (_appState.IsRunning || _appState.CurrentState == ApplicationState.State.Starting || _appState.CurrentState == ApplicationState.State.Stopping)
+            var currentState = _appState.CurrentState;
+            var stateType = currentState.GetType();
+            var starting = Enum.Parse(stateType, "Starting");
+            var stopping = Enum.Parse(stateType, "Stopping");
+            if (_appState.IsRunning || currentState.Equals(starting) || currentState.Equals(stopping))
             {
                 var result = MessageBox.Show(
                     "Network simulation is active. Stop and restore before closing?",
@@ -689,7 +697,6 @@ namespace NetworkConditionSimulator
                     SimulatedServerPort = 7777,
                     AllowedLocalPorts = new[] { 7777, 7778, 7779 },
                     MaxConcurrentConnections = 10,
-                    RejectExternalDestinations = true,
                     LogAllPackets = false
                 }
             };
@@ -719,7 +726,7 @@ namespace NetworkConditionSimulator
         {
             try
             {
-                string adapterName = _selectedAdapter!.NetConnectionId;
+                string adapterName = _selectedAdapter?.NetConnectionId ?? throw new InvalidOperationException("No adapter selected");
                 string ruleNameBlock = "NetworkSimulator_BlockAll";
 
                 _recovery.RegisterFirewallRule(ruleNameBlock);
@@ -802,7 +809,7 @@ namespace NetworkConditionSimulator
 
             try
             {
-                _monitorTimer.Stop();
+                _monitorTimer!.Stop();
 
                 // Cancel interruption cycle
                 _interruptCts?.Cancel();
@@ -960,7 +967,10 @@ namespace NetworkConditionSimulator
                     lblQueueSize.Text = $"Queue: {_windivertSimulator.QueueSize}";
                 });
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _diagnostics.Warning("MainForm", "UpdateSimulatorStats error", exception: ex);
+            }
         }
 
         private void UpdateLocalSimStats(LocalSimulationStats stats)
@@ -1015,15 +1025,17 @@ namespace NetworkConditionSimulator
 
             // Status display
             lblSimulationStatus.Text = _appState.CurrentState.ToString().ToUpper();
-            lblSimulationStatus.ForeColor = _appState.CurrentState switch
-            {
-                ApplicationState.State.Running => Color.Red,
-                ApplicationState.State.Starting => Color.Orange,
-                ApplicationState.State.Stopping => Color.Orange,
-                ApplicationState.State.Recovering => Color.Red,
-                ApplicationState.State.Failed => Color.DarkRed,
-                _ => Color.Gray
-            };
+            var stateType = _appState.CurrentState.GetType();
+            var runningVal = Enum.Parse(stateType, "Running");
+            var startingVal = Enum.Parse(stateType, "Starting");
+            var stoppingVal = Enum.Parse(stateType, "Stopping");
+            var recoveringVal = Enum.Parse(stateType, "Recovering");
+            var failedVal = Enum.Parse(stateType, "Failed");
+            lblSimulationStatus.ForeColor = _appState.CurrentState.Equals(runningVal) ? Color.Red :
+                _appState.CurrentState.Equals(startingVal) ? Color.Orange :
+                _appState.CurrentState.Equals(stoppingVal) ? Color.Orange :
+                _appState.CurrentState.Equals(recoveringVal) ? Color.Red :
+                _appState.CurrentState.Equals(failedVal) ? Color.DarkRed : Color.Gray;
 
             // Backend indicator
             lblBackendStatus.Text = $"Backend: {_activeConfig.Backend}";

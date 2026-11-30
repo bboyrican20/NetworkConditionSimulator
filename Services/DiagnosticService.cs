@@ -22,8 +22,8 @@ namespace NetworkConditionSimulator.Services
         private readonly long _maxFileSizeBytes;
         private readonly int _maxFileCount;
         private readonly ConcurrentQueue<LogEntry> _pendingEntries = new();
-        private readonly Timer _flushTimer;
-        private readonly Timer _rotationTimer;
+        private readonly System.Threading.Timer _flushTimer;
+        private readonly System.Threading.Timer _rotationTimer;
         private readonly object _fileLock = new();
         private StreamWriter? _currentWriter;
         private string _currentLogFile = "";
@@ -73,10 +73,10 @@ namespace NetworkConditionSimulator.Services
             RotateLogFile();
 
             // Flush timer - write pending entries every 500ms
-            _flushTimer = new Timer(FlushPendingEntries, null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
+            _flushTimer = new System.Threading.Timer(FlushPendingEntries, null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
 
             // Rotation check timer - every 30 seconds
-            _rotationTimer = new Timer(CheckRotation, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+            _rotationTimer = new System.Threading.Timer(CheckRotation, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
 
             // Log application start
             Log(LogLevel.Critical, "Application", "DiagnosticService initialized", new
@@ -114,7 +114,7 @@ namespace NetworkConditionSimulator.Services
             Interlocked.Increment(ref _totalEntriesLogged);
 
             // Raise event for UI (fire and forget)
-            try { EntryLogged?.Invoke(this, entry); } catch { }
+            try { EntryLogged?.Invoke(this, entry); } catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"EntryLogged event error: {ex.Message}"); }
         }
 
         /// <summary>
@@ -125,7 +125,7 @@ namespace NetworkConditionSimulator.Services
         /// <summary>
         /// Logs a warning message.
         /// </summary>
-        public void Warning(string source, string message, object? details = null) => Log(LogLevel.Warning, source, message, details);
+        public void Warning(string source, string message, object? details = null, Exception? exception = null) => Log(LogLevel.Warning, source, message, details, exception);
 
         /// <summary>
         /// Logs an error message.
@@ -226,11 +226,11 @@ namespace NetworkConditionSimulator.Services
                     foreach (var entry in entries)
                     {
                         var json = JsonSerializer.Serialize(entry, _jsonOptions);
-                        _currentWriter.WriteLine(json);
+                        _currentWriter!.WriteLine(json);
                         _currentFileSize += Encoding.UTF8.GetByteCount(json) + 1; // +1 for newline
                     }
 
-                    _currentWriter.Flush();
+                    _currentWriter!.Flush();
                     Interlocked.Add(ref _totalBytesWritten, _currentFileSize);
                 }
                 catch (Exception ex)
@@ -343,15 +343,15 @@ namespace NetworkConditionSimulator.Services
                                 entries.Add(entry);
                             }
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            // Skip malformed lines
+                            System.Diagnostics.Debug.WriteLine($"Skipping malformed log line: {ex.Message}");
                         }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Skip unreadable files
+                    System.Diagnostics.Debug.WriteLine($"Skipping unreadable log file: {ex.Message}");
                 }
             }
 
@@ -386,7 +386,8 @@ namespace NetworkConditionSimulator.Services
 
             foreach (var entry in entries)
             {
-                var details = entry.Details?.Replace("\"", "\"\"") ?? "";
+                var detailsStr = entry.Details?.ToString() ?? "";
+                var details = detailsStr.Replace("\"", "\"\"");
                 var exception = entry.Exception?.Replace("\"", "\"\"") ?? "";
                 var message = entry.Message.Replace("\"", "\"\"");
 
@@ -403,8 +404,9 @@ namespace NetworkConditionSimulator.Services
                 var sb = new StringBuilder();
                 sb.Append($"[{entry.Timestamp:yyyy-MM-dd HH:mm:ss.fff}] [{entry.Level}] [{entry.Source}] {entry.Message}");
 
-                if (!string.IsNullOrEmpty(entry.Details))
-                    sb.Append($" | Details: {entry.Details}");
+                var detailsStr = entry.Details?.ToString();
+                if (!string.IsNullOrEmpty(detailsStr))
+                    sb.Append($" | Details: {detailsStr}");
 
                 if (!string.IsNullOrEmpty(entry.Exception))
                     sb.Append($" | Exception: {entry.Exception}");

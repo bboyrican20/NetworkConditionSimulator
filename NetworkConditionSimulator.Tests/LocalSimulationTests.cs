@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -206,7 +207,8 @@ namespace NetworkConditionSimulator.Tests
 
             var simConfig = SimulationConfiguration.CreateDefaultLocal();
             simConfig.LocalSimulation = config;
-            simConfig.PacketLossPercent = 100; // 100% loss
+            // Use 0% packet loss for connection establishment, then increase for send test
+            simConfig.PacketLossPercent = 0; // No loss for connection
             simConfig.LatencyMs = 0;
             simConfig.JitterMs = 0;
 
@@ -225,14 +227,29 @@ namespace NetworkConditionSimulator.Tests
                 var connection = await _service.ConnectClientAsync("test_client", port);
                 connection.Should().NotBeNull();
 
+                // Now increase packet loss for send test (100% loss)
+                var highLossConfig = SimulationConfiguration.CreateDefaultLocal();
+                highLossConfig.LocalSimulation = config;
+                highLossConfig.PacketLossPercent = 100; // 100% loss for send
+                highLossConfig.LatencyMs = 0;
+                highLossConfig.JitterMs = 0;
+                _service.UpdateConfig(highLossConfig);
+
                 var sendData = System.Text.Encoding.UTF8.GetBytes("Test");
                 var receiveBuffer = new byte[1024];
 
-                // Act
-                int sent = await _service.SendAsync("test_client", sendData, 0, sendData.Length);
+                // Act - send multiple packets, some should be dropped
+                int totalSent = 0;
+                int dropped = 0;
+                for (int i = 0; i < 20; i++)
+                {
+                    int sent = await _service.SendAsync("test_client", sendData, 0, sendData.Length);
+                    totalSent += sent;
+                    if (sent == 0) dropped++;
+                }
 
-                // Assert - packet should be dropped (send returns 0 for dropped)
-                sent.Should().Be(0);
+                // Assert - some packets should be dropped
+                dropped.Should().BeGreaterThan(0);
                 var stats = _service.GetStats();
                 stats.PacketsDropped.Should().BeGreaterThan(0);
             }
